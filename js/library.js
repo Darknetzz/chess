@@ -3,6 +3,7 @@
 import { store } from './store.js';
 import { recordToPgn, parseImport, exportJson, download, today } from './pgn.js';
 import { icon } from './icons.js';
+import { confirmDialog } from './dialog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const RESULT_TEXT = { '1-0': '1–0', '0-1': '0–1', '1/2-1/2': '½–½', '*': 'in progress' };
@@ -78,7 +79,7 @@ export function initLibrary({ onReplay, onDeleted, currentId, beforeOpen }) {
         msg(`Export failed: ${err.message || err}`);
       }
     } else if (act === 'delete') {
-      if (!confirm(`Delete ${g.white || '?'} vs ${g.black || '?'}? This cannot be undone.`)) return;
+      if (!(await confirmDialog(`Delete ${g.white || '?'} vs ${g.black || '?'}? This cannot be undone.`, { ok: 'Delete' }))) return;
       try {
         await store.remove(g.id);
         onDeleted(g.id);

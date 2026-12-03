@@ -14,6 +14,7 @@ import { hydrateIcons, setButton, icon } from './icons.js';
 import { remoteFromUrl, botApi, netStore, gameLink } from './botgame.js';
 import { premoveDests, applyPremoves } from './premove.js';
 import { engineModeSelect, modeOf } from './engine-mode.js';
+import { confirmDialog, alertDialog } from './dialog.js';
 
 hydrateIcons();
 
@@ -434,7 +435,8 @@ function resolveHumanColor() {
 }
 
 const inProgress = () => state.history.length > 0 && !isOver() && !state.replay;
-const confirmIf = (cond, text) => !cond || !state.settings.confirmActions || confirm(text);
+/** Resolves true when the action may go ahead (asks only if cond and the confirm setting are on). */
+const confirmIf = async (cond, text) => !cond || !state.settings.confirmActions || confirmDialog(text);
 
 function newGame(fen = DEFAULT_POSITION, history = []) {
   if (state.replay) exitReplay(false);
@@ -454,13 +456,14 @@ function newGame(fen = DEFAULT_POSITION, history = []) {
   maybeBotMove();
 }
 
-function resign() {
+async function resign() {
   if (remote) return remoteResign();
   if (!inProgress()) return;
   cancelBot();
   if (!atEnd()) goTo(state.history.length);
   const who = isBot() ? state.humanColor : game.turn();
-  if (!confirmIf(true, `Resign as ${COLOR_NAME[who]}?`)) return maybeBotMove();
+  if (!(await confirmIf(true, `Resign as ${COLOR_NAME[who]}?`))) return maybeBotMove();
+  if (!inProgress()) return;
   state.resigned = who;
   if (state.settings.sound) playSound('end', state.settings.volume);
   update();
@@ -479,7 +482,7 @@ function enterReplay(rec) {
       return { from: r.from, to: r.to, promotion: r.promotion, san: r.san };
     });
   } catch (err) {
-    alert(`This game can't be replayed: ${err.message || err}`);
+    alertDialog(`This game can't be replayed: ${err.message || err}`);
     return;
   }
   const live = state.replay ? state.replay.live : liveSnapshot();
@@ -911,14 +914,14 @@ const account = initAccount({
 
     const local = store.localGames();
     let mapped = null;
-    if (local.length && confirm(`Upload ${local.length} game(s) saved in this browser to your account?`)) {
+    if (local.length && await confirmDialog(`Upload ${local.length} game(s) saved in this browser to your account?`)) {
       try {
         const ids = await store.importMany(local);
         store.clearLocal();
         const i = local.findIndex((g) => g.id === state.gameId);
         if (i >= 0) mapped = ids[i];
       } catch (err) {
-        alert(`Upload failed: ${err.message || err}`);
+        await alertDialog(`Upload failed: ${err.message || err}`);
       }
     }
     state.gameId = mapped;
@@ -1129,7 +1132,7 @@ async function startFromDialog() {
       }
       return location.assign(`${location.pathname}#${hash}`);
     }
-    if (!confirmIf(inProgress(), 'Abandon the current game and start a new one? (It stays in My games.)')) return;
+    if (!(await confirmIf(inProgress(), 'Abandon the current game and start a new one? (It stays in My games.)'))) return;
     changeSettings({ mode: hash === 'analysis' ? 'free' : 'bot' });
     return start ? newGame(start.startFen, importedHistory(start)) : newGame();
   }
@@ -1230,12 +1233,12 @@ $('#new').on('click', askNewGame);
 $('#confirm-move').on('click', confirmPending);
 $('#cancel-move').on('click', cancelPending);
 $('#resign').on('click', resign);
-$('#abort').on('click', () => {
-  if (!remote?.side || !confirmIf(true, 'Abort this game?')) return;
+$('#abort').on('click', async () => {
+  if (!remote?.side || !(await confirmIf(true, 'Abort this game?'))) return;
   remoteAction(() => botApi.abort(remote.id, remote.token), 'Abort');
 });
-$('#draw-btn').on('click', () => {
-  if (!remote?.side || !confirmIf(true, 'Offer a draw?')) return;
+$('#draw-btn').on('click', async () => {
+  if (!remote?.side || !(await confirmIf(true, 'Offer a draw?'))) return;
   remoteAction(() => botApi.draw(remote.id, remote.token, 'offer'), 'Draw offer');
 });
 $('#takeback-btn').on('click', () => remote?.side && remoteAction(() => botApi.takeback(remote.id, remote.token, 'request'), 'Takeback'));
@@ -1725,7 +1728,7 @@ async function remoteMove(move, animate, skipConfirm = false) {
 }
 
 async function remoteResign() {
-  if (!remote.side || isOver() || !confirmIf(true, `Resign as ${COLOR_NAME[remote.side]}?`)) return;
+  if (!remote.side || isOver() || !(await confirmIf(true, `Resign as ${COLOR_NAME[remote.side]}?`)) || isOver()) return;
   try {
     applyServer(await botApi.resign(remote.id, remote.token));
   } catch (err) {

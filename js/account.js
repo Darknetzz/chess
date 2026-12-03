@@ -1,6 +1,7 @@
 // Login / register / logout UI. Hidden entirely when the API isn't available.
 /* global $ */
 import { api } from './api.js';
+import { confirmDialog } from './dialog.js';
 
 /**
  * @param {object} opts
@@ -87,7 +88,7 @@ export function initAccount({ onLogin, beforeLogout, onLogout }) {
   $('#apikey-close').on('click', () => $key[0].close());
   $key.on('close', () => $('#apikey-value').val(''));
   $('#apikey-create').on('click', async () => {
-    if (api.user?.apiKey && !window.confirm('Replace the key? The old one stops working.')) return;
+    if (api.user?.apiKey && !(await confirmDialog('Replace the key? The old one stops working.', { ok: 'Replace' }))) return;
     try {
       const { key } = await api.createApiKey();
       api.user.apiKey = true;
@@ -101,7 +102,7 @@ export function initAccount({ onLogin, beforeLogout, onLogout }) {
     }
   });
   $('#apikey-revoke').on('click', async () => {
-    if (!window.confirm('Revoke the key? Anything using it loses access.')) return;
+    if (!(await confirmDialog('Revoke the key? Anything using it loses access.', { ok: 'Revoke' }))) return;
     try {
       await api.revokeApiKey();
       api.user.apiKey = false;

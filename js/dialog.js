@@ -1,0 +1,51 @@
+// In-page replacements for window.confirm() / window.alert(): same look as the other dialogs, Promise-based.
+import { icon } from './icons.js';
+
+let dlg = null;
+let settle = null; // resolves the open question
+
+function answer(value) {
+  const done = settle;
+  settle = null;
+  if (dlg.open) dlg.close();
+  done?.(value);
+}
+
+function build() {
+  dlg = document.createElement('dialog');
+  dlg.id = 'ask-modal';
+  dlg.className = 'fairplay';
+  dlg.innerHTML = `<p id="ask-text"></p>
+    <div class="buttons">
+      <button type="button" id="ask-ok">${icon('check')}<span class="lbl">OK</span></button>
+      <button type="button" id="ask-cancel">${icon('x')}<span class="lbl">Cancel</span></button>
+    </div>`;
+  dlg.querySelector('#ask-ok').addEventListener('click', () => answer(true));
+  dlg.querySelector('#ask-cancel').addEventListener('click', () => answer(false));
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); answer(false); }); // Esc
+  dlg.addEventListener('close', () => !dlg.open && answer(false)); // closed any other way (a late event after reopening is ignored)
+  document.body.append(dlg);
+  return dlg;
+}
+
+function open(text, { ok = 'OK', cancel = 'Cancel' } = {}) {
+  const d = dlg || build();
+  if (settle) answer(false); // a newer question replaces an unanswered one
+  d.querySelector('#ask-text').textContent = text;
+  d.querySelector('#ask-ok .lbl').textContent = ok;
+  const c = d.querySelector('#ask-cancel');
+  c.hidden = !cancel;
+  if (cancel) c.querySelector('.lbl').textContent = cancel;
+  d.querySelector('.buttons').classList.toggle('one', !cancel);
+  return new Promise((resolve) => {
+    settle = resolve;
+    d.showModal();
+    d.querySelector('#ask-ok').focus();
+  });
+}
+
+/** Resolves true on OK, false on Cancel / Esc. */
+export const confirmDialog = (text, labels) => open(text, labels);
+
+/** Resolves once dismissed. */
+export const alertDialog = (text) => open(text, { cancel: null }).then(() => {});
