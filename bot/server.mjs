@@ -426,6 +426,7 @@ function state(g) {
     eval_bar: r.eval_bar === 1,
     analysis: r.analysis === 1,
     rules_changeable: r.agent === 1,
+    agent: r.agent === 1, // created by an MCP agent: a finished game (not on time/abort) can be reopened by a takeback request
     server_now: Date.now(),
     created_at: r.created_at,
     last_move_at: r.last_move_at,
@@ -785,7 +786,8 @@ function draw(g, body) {
 
 /**
  * Takeback after the game ended (mate, stalemate, draw, resignation; not timeouts/aborts): reopens it.
- * Needs no consent when the opponent is an engine: the server's own, or a browser one whose token is sent as opponent_token.
+ * Needs no consent when the opponent is an engine (the server's own, or a browser one whose token is sent as opponent_token),
+ * or in games an MCP agent created (agent = 1): there either side may reopen.
  */
 function reopen(g, body) {
   const r = g.row;
@@ -794,7 +796,7 @@ function reopen(g, body) {
   if (!['checkmate', 'stalemate', 'draw', 'resigned'].includes(r.status)) throw err(409, 'game_over', `Game is over (${r.status}, ${r.result})`);
   const other = side === 'w' ? 'b' : 'w';
   const engineOpp = r.engine_side === other || (typeof body.opponent_token === 'string' && authSide(g, body.opponent_token) === other);
-  if (!engineOpp) throw err(409, 'game_over', 'Only games against an engine can be reopened');
+  if (!engineOpp && r.agent !== 1) throw err(409, 'game_over', 'Only games against an engine or an MCP agent can be reopened');
   const n = plyToUndo(g, side);
   if (!n) throw err(409, 'nothing_to_take_back', 'You have not made a move yet');
   const now = Date.now();

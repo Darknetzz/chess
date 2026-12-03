@@ -629,11 +629,12 @@ function showGameOver({ kind, reason }) {
   $('#go-takeback').prop('hidden', !canReopen());
   if (!dlg.open) dlg.showModal();
 }
-/** Takeback offered from the game-over dialog: local games with free undo, or online games against an engine (not after a timeout). */
+/** Takeback offered from the game-over dialog: local games with free undo, or online games against an engine or MCP agent (not after a timeout). */
 function canReopen() {
   if (!remote) return undoTarget() !== null;
   const s = remote.server;
   if (!s || !remote.side || !['checkmate', 'stalemate', 'draw', 'resigned'].includes(s.status)) return false;
+  if (s.agent) return true;
   return !!netEngineSide() || !!s.players?.[remote.side === 'w' ? 'black' : 'white']?.engine;
 }
 $('#go-takeback').on('click', () => {
