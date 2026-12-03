@@ -22,7 +22,7 @@ Time: nothing counts down until both sides are connected (aborted after 24 h if 
 Every tool that takes game_id also works with just your token. list_games shows ongoing games used through this server.
 To play against the user: create_game with human_side; you get only your own token plus a link for the user to play their side in the browser. Give them the link and never move for their side. To let the user play Stockfish while you watch: create_game with engine_side and human_side; give the user the returned link (never a bare token) and spectate with get_board using game_id and wait_since_ply. If the user gives you a token (e.g. the bot token from a "Bot" game in the web client), call get_board with just that token and play only that side.
 Custom start: create_game takes one of fen, pgn, from_game_id (an earlier game here; find them with list_games status/player) or library_game_id (the user's saved games in the web app; find them with list_library_games), plus ply to start after that many of its moves (default: its final position). The new game's move list starts empty at that position.
-Before both sides' first moves either side may abort; later, end a lost game with resign. Draws: draw offer/accept/decline (moving also declines). Takebacks: takeback request undoes your last move once the opponent accepts; takeback offer lets the opponent undo their last move (e.g. after the user blunders) if they accept. In games against the user, offer takebacks when it suits the game, unless create_game had auto_takeback (then the user's own requests are granted at once). set_analysis turns Stockfish analysis for the web client on/off mid-game (games created through MCP only). Watch "offers" in get_board and answer offers made to you.`;
+Before both sides' first moves either side may abort; later, end a lost game with resign. Draws: draw offer/accept/decline (moving also declines). Takebacks: takeback request undoes your last move once the opponent accepts; takeback offer lets the opponent undo their last move (e.g. after the user blunders) if they accept; takeback grant undoes the opponent's last move at once (games created here only). In games against the user, offer or grant takebacks when it suits the game, unless create_game had auto_takeback (then the user's own requests are granted at once). set_analysis turns Stockfish analysis for the web client on/off mid-game (games created through MCP only). Watch "offers" in get_board and answer offers made to you.`;
 
 export class RpcError extends Error {
   constructor(code, message, data) {
@@ -121,8 +121,8 @@ export const TOOLS = [
   action('draw', 'Chess draw offer', "Chess draw: offer a draw, or accept / decline the opponent's offer. Offering when the opponent already offers accepts it. Making a move declines a pending offer.", {
     action: str('offer, accept or decline', { enum: ['offer', 'accept', 'decline'] }),
   }),
-  action('takeback', 'Chess takeback', "Chess takeback (undo): request = ask to take back your last move (and the reply to it, if made); offer = let the opponent take back their last move (e.g. a blunder) if they accept; accept / decline the opponent's pending one. After the game ended (not on time or abort), request reopens a game created through MCP by taking back your last move. Clocks are not refunded.", {
-    action: str('request, offer, accept or decline', { enum: ['request', 'offer', 'accept', 'decline'] }),
+  action('takeback', 'Chess takeback', "Chess takeback (undo): request = ask to take back your last move (and the reply to it, if made); offer = let the opponent take back their last move (e.g. a blunder) if they accept; grant = take back the opponent's last move at once, without their consent (games created through MCP only); accept / decline the opponent's pending one. After the game ended (not on time or abort), request (your last move) or grant (the opponent's) reopens a game created through MCP. Clocks are not refunded.", {
+    action: str('request, offer, grant, accept or decline', { enum: ['request', 'offer', 'grant', 'accept', 'decline'] }),
   }),
   action('set_analysis', 'Allow chess analysis', 'Chess game setting: turn Stockfish analysis (best move + line) in the web client on or off mid-game. Only in games created through MCP.', {
     enabled: { type: 'boolean', description: 'true allows analysis, false turns it off' },
@@ -385,12 +385,12 @@ async function callTool(backend, name, a = {}, link) {
     case 'draw':
     case 'takeback': {
       const token = reqStr(a.token, 'token');
-      const act = choice('action', name === 'draw' ? ['offer', 'accept', 'decline'] : ['request', 'offer', 'accept', 'decline']);
+      const act = choice('action', name === 'draw' ? ['offer', 'accept', 'decline'] : ['request', 'offer', 'grant', 'accept', 'decline']);
       const s = await backend[name](await gameId(token), token, act);
       const what = name === 'draw' ? 'Draw' : 'Takeback';
-      const done = { offer: 'offered', request: 'requested', accept: 'accepted', decline: 'declined' }[act];
+      const done = { grant: 'granted', offer: 'offered', request: 'requested', accept: 'accepted', decline: 'declined' }[act];
       // A request or offer can be granted on the spot (auto_takeback, or it met the opponent's own).
-      if (name === 'takeback' && (act === 'request' || act === 'offer') && !s.offers?.takeback) return { s, text: `Takeback done.
+      if (name === 'takeback' && (act === 'grant' || ((act === 'request' || act === 'offer') && !s.offers?.takeback))) return { s, text: `Takeback done.
 
 ${describe(s, link)}` };
       return { s, text: `${what} ${done}.\n\n${describe(s, link)}` };

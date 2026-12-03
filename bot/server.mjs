@@ -732,7 +732,7 @@ function undo(g, n) {
   schedule(g);
 }
 
-const ACTIONS = { draw: ['offer', 'accept', 'decline'], takeback: ['request', 'offer', 'accept', 'decline'] };
+const ACTIONS = { draw: ['offer', 'accept', 'decline'], takeback: ['request', 'offer', 'accept', 'decline', 'grant'] };
 const AUTO_TB = { w: 'white', b: 'black', both: 'both' };
 
 /** Common start of a player action: the token's side, game must be on. */
@@ -787,18 +787,19 @@ function draw(g, body) {
 /**
  * Takeback after the game ended (mate, stalemate, draw, resignation; not timeouts/aborts): reopens it.
  * Needs no consent when the opponent is an engine (the server's own, or a browser one whose token is sent as opponent_token),
- * or in games an MCP agent created (agent = 1): there either side may reopen.
+ * or in games an MCP agent created (agent = 1): there either side may reopen, also with grant (undoing the opponent's last move).
  */
 function reopen(g, body) {
   const r = g.row;
   const side = authSide(g, body.token);
-  if (body.action !== 'request') throw err(409, 'game_over', `Game is over (${r.status}, ${r.result})`);
+  const grant = body.action === 'grant' && r.agent === 1;
+  if (body.action !== 'request' && !grant) throw err(409, 'game_over', `Game is over (${r.status}, ${r.result})`);
   if (!['checkmate', 'stalemate', 'draw', 'resigned'].includes(r.status)) throw err(409, 'game_over', `Game is over (${r.status}, ${r.result})`);
   const other = side === 'w' ? 'b' : 'w';
   const engineOpp = r.engine_side === other || (typeof body.opponent_token === 'string' && authSide(g, body.opponent_token) === other);
   if (!engineOpp && r.agent !== 1) throw err(409, 'game_over', 'Only games against an engine or an MCP agent can be reopened');
-  const n = plyToUndo(g, side);
-  if (!n) throw err(409, 'nothing_to_take_back', 'You have not made a move yet');
+  const n = plyToUndo(g, grant ? other : side);
+  if (!n) throw err(409, 'nothing_to_take_back', grant ? 'Your opponent has not made a move yet' : 'You have not made a move yet');
   const now = Date.now();
   Object.assign(r, { status: 'ongoing', result: '*', reason: null, last_move_at: now });
   live.set(r.id, g);
@@ -809,7 +810,8 @@ function reopen(g, body) {
 
 /**
  * Takebacks: request (undo the requester's last move once the opponent accepts; at once with auto_takeback for that side),
- * offer (let the opponent undo their last move if they accept), accept, decline.
+ * offer (let the opponent undo their last move if they accept), accept, decline,
+ * grant (games an MCP agent created only: undo the opponent's last move at once, no consent).
  * A request meeting the opponent's offer (or an offer meeting their request) accepts it.
  */
 function takeback(g, body) {
@@ -818,6 +820,13 @@ function takeback(g, body) {
   needAction('takeback', body.action);
   const r = g.row;
   const other = side === 'w' ? 'b' : 'w';
+  if (body.action === 'grant') {
+    if (r.agent !== 1) throw err(409, 'grant_not_allowed', 'grant only works in games created by an MCP agent; use offer');
+    const n = plyToUndo(g, other);
+    if (!n) throw err(409, 'nothing_to_take_back', 'Your opponent has not made a move yet');
+    undo(g, n);
+    return commit(g);
+  }
   const theirs = r.takeback_offer && r.takeback_offer !== side ? r.takeback_kind || 'request' : null;
   // Whose move a pending takeback undoes: the requester's, or the one offered it.
   const undoFor = () => (theirs === 'offer' ? side : other);
