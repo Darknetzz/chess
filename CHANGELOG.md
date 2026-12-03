@@ -2,6 +2,14 @@
 
 Releases are `vX.Y.Z` tags (see `AGENTS.md`). Every push to `dev` also publishes `edge` and `build-N` images.
 
+## [v1.1.0] - 2026-12-03
+
+- Takeback offers: let the opponent undo their last move (accept/decline dialog), plus an `auto_takeback` game rule that grants a side's requests at once
+- Reopen a finished game (mate, stalemate, draw, resignation) by a takeback from the game-over dialog in games against an MCP agent, not just engines
+- MCP: `takeback` `grant` undoes the opponent's last move without consent (agent-created games), also after the game ended
+- MCP: keyword-first tool titles and descriptions for tool search
+- Compose runs the published images (`CHESS_IMAGE_TAG`, default `latest`); releases go through the GitLab push mirror
+
 ## [v1.0.0] - 2026-11-22
 
 First tagged release.
