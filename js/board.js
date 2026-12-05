@@ -198,6 +198,7 @@ export class Board {
   _askPromotion(color, to) {
     return new Promise((resolve) => {
       this.promoResolve = resolve;
+      this.promoPressed = false;
       const html = ['q', 'r', 'b', 'n']
         .map((t) => `<button type="button" class="promo-btn" data-p="${t}" title="${PIECE_NAMES[t]}" style="background-image:url(${pieceUrl(color, t)})"></button>`)
         .join('');
@@ -220,7 +221,12 @@ export class Board {
       this.opts.onRightClick();
     });
 
+    // The picker opens on pointerdown, so on touch the same tap's click lands on it afterwards:
+    // only act on clicks whose press started inside the picker.
+    this.$promo.on('pointerdown', () => { this.promoPressed = true; });
     this.$promo.on('click', (e) => {
+      if (!this.promoPressed) return;
+      this.promoPressed = false;
       const $btn = $(e.target).closest('.promo-btn');
       this._closePromotion($btn.length ? $btn.data('p') : null);
     });
