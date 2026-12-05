@@ -2,6 +2,11 @@
 
 Releases are `vX.Y.Z` tags (see `AGENTS.md`). Every push to `dev` also publishes `edge` and `build-N` images.
 
+## [v1.1.1] - 2026-12-05
+
+- Confirm and alert prompts use an in-page dialog instead of the browser's native popups
+- Fix the promotion picker closing straight away on touch devices
+
 ## [v1.1.0] - 2026-12-03
 
 - Takeback offers: let the opponent undo their last move (accept/decline dialog), plus an `auto_takeback` game rule that grants a side's requests at once
