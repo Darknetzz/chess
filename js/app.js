@@ -1058,7 +1058,13 @@ const menu = initMenu({
   onSettings: () => settingsUi.open(),
   onLogin: () => $('#login-btn').trigger('click'),
 });
-$('#menu-btn').on('click', () => menu.open());
+const toggleMenu = () => (menu.isOpen() ? menu.close() : menu.open());
+$('#menu-btn').on('click', toggleMenu);
+$('.brand').on('click', (e) => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; // new tab/window: follow the link
+  e.preventDefault();
+  menu.open();
+});
 
 // ---- Import / export modal (current game) ----------------------------------------
 function currentPgn() {
@@ -1427,8 +1433,7 @@ $(document).on('keydown', (e) => {
   if ($(e.target).is('input, textarea, select') || $('dialog[open]').length) return;
   const k = e.key.toLowerCase();
   if (k === 'm') {
-    if (menu.isOpen()) menu.close();
-    else menu.open();
+    toggleMenu();
     return e.preventDefault();
   }
   if (menu.isOpen()) return;

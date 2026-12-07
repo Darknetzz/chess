@@ -26,6 +26,16 @@
     <img src="img/logo.svg" alt="" width="72" height="72">
     <span class="spinner"></span>
   </div>
+  <header class="topbar" id="topbar">
+    <button type="button" id="menu-btn" class="menu-btn" title="Main menu (M)" aria-label="Main menu" aria-pressed="false"><i data-icon="house"></i></button>
+    <a class="brand" href="./" title="Main menu"><img src="img/logo.svg" alt="" width="26" height="26"><span>Chess</span></a>
+    <div class="account" id="account">
+      <span id="account-avatar" class="account-avatar"></span><span id="account-name" class="account-name"></span>
+      <button type="button" id="login-btn" class="link" title="Log in" hidden><i data-icon="log-in"></i><span class="lbl">Log in</span></button>
+      <button type="button" id="apikey-btn" class="link" title="API key (lets the chess MCP read My games)" hidden><i data-icon="key-round"></i></button>
+      <button type="button" id="logout-btn" class="link" title="Log out" hidden><i data-icon="log-out"></i><span class="lbl">Log out</span></button>
+    </div>
+  </header>
   <main class="layout">
     <section class="play">
       <div class="player-row"><div class="captured" id="captured-top"></div><span class="clock" id="clock-top" hidden></span></div>
@@ -40,15 +50,6 @@
     </section>
 
     <aside class="panel">
-      <div class="titlebar">
-        <h1><button type="button" id="menu-btn" class="menu-btn" title="Main menu (M)" aria-label="Main menu"><i data-icon="house"></i></button>Chess</h1>
-        <div class="account" id="account">
-          <span id="account-avatar" class="account-avatar"></span><span id="account-name" class="account-name"></span>
-          <button type="button" id="login-btn" class="link" hidden><i data-icon="log-in"></i><span class="lbl">Log in</span></button>
-          <button type="button" id="apikey-btn" class="link" title="API key (lets the chess MCP read My games)" hidden><i data-icon="key-round"></i></button>
-          <button type="button" id="logout-btn" class="link" hidden><i data-icon="log-out"></i><span class="lbl">Log out</span></button>
-        </div>
-      </div>
       <p id="status" class="status" role="status" aria-live="polite">Loading…</p>
       <div class="confirm-bar" id="confirm-bar" hidden>
         <button type="button" id="confirm-move" title="Send the move (Enter)"><i data-icon="check"></i><span class="lbl">Confirm move</span></button>
@@ -146,10 +147,6 @@
 
   <section id="menu" class="home" hidden aria-label="Main menu">
     <div class="home-inner">
-      <header class="home-head">
-        <img src="img/logo.svg" alt="" width="48" height="48">
-        <h1>Chess</h1>
-      </header>
       <div class="home-grid">
         <div class="home-col">
           <div class="home-card" id="menu-me"></div>

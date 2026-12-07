@@ -16,7 +16,8 @@
   --check: radial-gradient(circle, rgba(255, 0, 0, 0.9) 0%, rgba(231, 0, 0, 0.5) 30%, rgba(169, 0, 0, 0) 75%);
   --board-max: 720px;
   /* Leave room for the 300px panel + gap + padding beside the board; below 700px they stack. */
-  --board-size: min(calc(100vw - 360px), calc(100vh - 120px), var(--board-max));
+  --nav-h: 52px;
+  --board-size: min(calc(100vw - 360px), calc(100vh - 120px - var(--nav-h)), var(--board-max));
   color-scheme: light;
 }
 
@@ -204,8 +205,6 @@ body {
   flex-direction: column;
   gap: 12px;
 }
-.panel h1 { margin: 0; font-size: 22px; }
-.titlebar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .account { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
 .account[hidden] { display: none; }
 .account-name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -666,15 +665,33 @@ dialog.profile-dialog { width: min(560px, 94vw); }
 .badge.o-loss { background: #b33a3a; color: #fff; margin-left: 0; }
 .badge.o-draw { margin-left: 0; }
 
+/* ---- Top bar ------------------------------------------------------------ */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--nav-h);
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+.menu-btn { padding: 6px 8px; }
+.menu-btn[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--btn)); }
+.brand { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 20px; font-weight: 700; text-decoration: none; }
+.topbar .account { margin-left: auto; font-size: 14px; }
+@media (max-width: 520px) {
+  .topbar { padding: 0 10px; gap: 8px; }
+  .topbar .account .lbl { display: none; }
+}
+
 /* ---- Main menu --------------------------------------------------------- */
-.panel h1 { display: flex; align-items: center; gap: 8px; }
-.menu-btn { padding: 4px 6px; }
-.home { position: fixed; inset: 0; z-index: 50; overflow-y: auto; background: var(--bg); }
+.home { position: fixed; inset: var(--nav-h) 0 0; z-index: 50; overflow-y: auto; background: var(--bg); }
 .home[hidden] { display: none; }
 body.menu-open { overflow: hidden; }
 .home-inner { max-width: 1080px; margin: 0 auto; padding: 20px 16px 32px; }
-.home-head { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 18px; }
-.home-head h1 { margin: 0; font-size: 30px; }
 .home-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
 .home-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .home-card { padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
