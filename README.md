@@ -44,6 +44,7 @@ Runs both containers (`chess` web app + `bot` service) from the published images
 - `CHESS_BOT_CREATE_PER_HOUR` – games one IP may create per hour (default 30)
 - `CHESS_BOT_PROXY_HOPS` – how many reverse proxies append to `X-Forwarded-For` in front of the bot service. Default 1 (the bundled Apache). Set it to 2 if another proxy sits in front of this stack, otherwise every client shares one rate limit.
 - `CHESS_BOT_ENGINE_MAX_PROCS` / `CHESS_BOT_ENGINE_MAX_DEPTH` / `CHESS_BOT_ENGINE_MAX_MS` – caps for server-side Stockfish in headless games: parallel engine processes (default 2, each single-threaded with a 16 MB hash), search depth (30) and time per move (2000 ms; the real limit at high levels)
+- `CHESS_BOT_ANALYSIS_MAX_PROCS` / `CHESS_BOT_ANALYSIS_MAX_DEPTH` / `CHESS_BOT_ANALYSIS_MAX_MS` – caps for the MCP `analyze_position` tool, which has its own Stockfish pool so analysis never delays games: parallel processes (default 1, each single-threaded with a 64 MB hash; 0 turns the tool off), search depth (22) and time per analysis (5000 ms)
 - `CHESS_MCP_TOKEN` – bearer token for MCP over HTTP at `/mcp` (see [MCP](#mcp)). Empty (default) disables `/mcp` (404). Generate one with `openssl rand -base64 32`.
 - `CHESS_MCP_ALLOWED_ORIGINS` – comma-separated browser origins allowed to call `/mcp`. Requests with any other `Origin` header get 403 (DNS-rebinding guard); MCP clients normally send none.
 - `CHESS_MCP_LIBRARY_KEY` – optional default web-app API key for the MCP library tools (`list_library_games`, `create_game` `library_game_id`), so agents needn't be handed one. `/mcp` is already owner-only behind `CHESS_MCP_TOKEN`.
@@ -203,15 +204,16 @@ The same game API as [MCP](https://modelcontextprotocol.io) tools, so AI agents 
 |---|---|---|
 | `create_game` | `move_time_ms?` or `clock_initial_ms?` + `clock_increment_ms?`, `premoves?`, `eval_bar?`, `analysis?`, `auto_takeback?`, `white_name?`, `black_name?`, `human_name?`, `engine_name?`, `engine_side?` (`white`/`black`), `engine_level?` (0–20), `human_side?` (`white`/`black`/`random`); start: one of `fen?`, `pgn?`, `from_game_id?`, `library_game_id?` (+ `library_key?`), plus `ply?` | Create a game; returns `game_id` and the token(s) for every side the server engine doesn't play. With `human_side`, only the agent's token plus `human_link`, a browser link for the user to play that side. `human_name` / `engine_name` name the user's side and the agent's (or server engine's) side, applied after a `random` side is drawn. The start options work as in *Custom start*; `library_game_id` starts from a game in the user's web-app library |
 | `make_move` | `game_id?`, `token`, `move` (UCI) | Play a move; an illegal move returns an error listing the legal moves |
-| `get_board` | `game_id?`, `token?`, `wait_since_ply?` | ASCII board, FEN, moves, legal moves, status, time left, rules (time control, premoves, eval bar) and pending offers. With `wait_since_ply` it long-polls (up to ~25 s) for the opponent's move |
+| `get_board` | `game_id?`, `token?`, `wait_since_ply?` | ASCII board, FEN, moves, legal moves, status, time left, rules (time control, premoves, eval bar, analysis) and pending offers. With `wait_since_ply` it long-polls (up to ~25 s) for the opponent's move |
 | `resign` | `game_id?`, `token` | Resign |
 | `abort` | `game_id?`, `token` | Abort before both sides' first moves |
 | `draw` | `game_id?`, `token`, `action` (`offer`/`accept`/`decline`) | Draw offers |
-| `takeback` | `game_id?`, `token`, `action` (`request`/`offer`/`accept`/`decline`) | Takeback requests, and offers to let the opponent undo their last move |
+| `takeback` | `game_id?`, `token`, `action` (`request`/`offer`/`grant`/`accept`/`decline`) | Takeback requests, offers to let the opponent undo their last move, and `grant` to undo the opponent's last move at once (games created through MCP only) |
 | `set_analysis` | `game_id?`, `token`, `enabled` | Allow or forbid Stockfish analysis in the web client mid-game (games created through MCP only) |
 | `get_pgn` | `game_id?`, `token?` | PGN of the game, finished or ongoing |
 | `list_games` | `status?` (`ongoing`/`over`/`all`), `player?`, `limit?` | Games without tokens. Default: ongoing games created or played (with a token) through MCP. With `player`: every game on the server (web-client ones too) where a player name contains that text, e.g. someone's previous games to branch from. Over stdio: only games this process saw |
 | `list_library_games` | `library_key?`, `limit?`, `offset?` | The user's saved games in the web app (*My games*), newest first; ids for `create_game` `library_game_id` |
+| `analyze_position` | one of `game_id?`/`token?`, `fen?`, `pgn?`, `library_game_id?` (+ `library_key?`); `ply?`, `lines?` (1–3), `depth?`, `time_ms?` | Stockfish analysis by the server: evaluation (White's point of view), depth and the best line(s) in UCI and SAN, for a game's current position or the one after `ply` moves. HTTP `/mcp` only (not over stdio); capped by `CHESS_BOT_ANALYSIS_*`. Nothing stops an agent from analysing a game it is playing: the tool text only asks it not to pick its own moves that way unless the user asks |
 
 `game_id` can be left out whenever `token` is given: the token names its game.
 

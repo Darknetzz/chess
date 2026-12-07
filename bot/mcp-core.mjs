@@ -3,6 +3,8 @@
 //   create(opts) / get(id, token) / wait(id, since, token) / move(id, token, uci) / resign(id, token) / abort(id, token)
 //   draw(id, token, action) / takeback(id, token, action) / rules(id, token, analysis) / pgn(id, token) -> text / lookup(token) -> id
 //   list({ status, player, limit }) -> states / library(key, { id } | { limit, offset }) -> web-app game record(s); libraryKey: default key or undefined
+//   optional: analyse(fen, { lines, depth, ms }) -> { depth, lines: [{ cp, mate, depth, pv }] } (side to move's view) and
+//   analysisLimits { depth, ms }. Without analyse the analyze_position tool is not offered.
 // Each returns the API game state or throws { status, code, message, extra } (the API error shape).
 // Speaks both protocol eras: 2026-07-28 (server/discover + per-request _meta) and the older
 // initialize handshake (2025-11-25 and earlier).
@@ -15,7 +17,7 @@ export const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 export const E = { parse: -32700, invalid: -32600, method: -32601, params: -32602, internal: -32603, headerMismatch: -32020, version: -32022 };
 const CACHE = { ttlMs: 3_600_000, cacheScope: 'public' };
 
-const INSTRUCTIONS = `Chess games refereed by a server. create_game returns a game_id and one secret token per side you control.
+const BASE_INSTRUCTIONS = `Chess games refereed by a server. create_game returns a game_id and one secret token per side you control.
 Loop: get_board with your token tells you your side ("you"). If it is your turn, make_move (UCI, e.g. e2e4, e7e8q).
 Otherwise call get_board with wait_since_ply = the current ply; it returns when the opponent moves (or after ~25 s unchanged).
 Time: nothing counts down until both sides are connected (aborted after 24 h if they never are). Then each side has first_move_ms (30 min) for its first move, else the game is aborted. After that, per-move games give every move move_time_ms; clock games ("clock" set) give each side initial_ms plus increment_ms per move. Running out loses on time. Stop when status is no longer "ongoing", unless a takeback reopens it: in games created here, a game that ended by mate, stalemate, draw or resignation can be reopened by either side with takeback request (no consent needed; the user can do it from the game-over dialog). If the user wants to go back after the end, check get_board again or reopen it yourself when asked.
@@ -23,6 +25,7 @@ Every tool that takes game_id also works with just your token. list_games shows 
 To play against the user: create_game with human_side; you get only your own token plus a link for the user to play their side in the browser. Give them the link and never move for their side. To let the user play Stockfish while you watch: create_game with engine_side and human_side; give the user the returned link (never a bare token) and spectate with get_board using game_id and wait_since_ply. If the user gives you a token (e.g. the bot token from a "Bot" game in the web client), call get_board with just that token and play only that side.
 Custom start: create_game takes one of fen, pgn, from_game_id (an earlier game here; find them with list_games status/player) or library_game_id (the user's saved games in the web app; find them with list_library_games), plus ply to start after that many of its moves (default: its final position). The new game's move list starts empty at that position.
 Before both sides' first moves either side may abort; later, end a lost game with resign. Draws: draw offer/accept/decline (moving also declines). Takebacks: takeback request undoes your last move once the opponent accepts; takeback offer lets the opponent undo their last move (e.g. after the user blunders) if they accept; takeback grant undoes the opponent's last move at once (games created here only). In games against the user, offer or grant takebacks when it suits the game, unless create_game had auto_takeback (then the user's own requests are granted at once). set_analysis turns Stockfish analysis for the web client on/off mid-game (games created through MCP only). Watch "offers" in get_board and answer offers made to you.`;
+const ANALYSIS_NOTE = `Engine analysis: analyze_position asks the server's Stockfish for the evaluation and best lines of a position (a game here at any ply, a FEN, a PGN or a saved library game), e.g. to review a game, explain a position or answer "what should I have played?". Scores are from White's point of view. When you play against the user, do not use it to choose your own moves unless they ask you to.`;
 
 export class RpcError extends Error {
   constructor(code, message, data) {
@@ -43,7 +46,7 @@ const action = (name, title, description, extra = {}, annotations = {}) => ({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false, ...annotations },
 });
 
-export const TOOLS = [
+export const ALL_TOOLS = [
   {
     name: 'create_game',
     title: 'Create chess game',
@@ -163,6 +166,32 @@ export const TOOLS = [
         library_key: str('API key of the web-app account; optional when the server has a default'),
         limit: int('Max games (1-100, default 20), newest first', 1, 100),
         offset: int('Skip this many games', 0),
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'analyze_position',
+    title: 'Analyse chess position',
+    description:
+      'Stockfish analysis of a chess position (analyse, evaluate, best move, engine eval): evaluation, search depth and the best line(s) in UCI and SAN. ' +
+      'Position: a game on this server (game_id or token; its current position, or after "ply" moves), a FEN, a PGN or a saved library game. ' +
+      "Scores are from White's point of view: +1.20 = White is better by 1.2 pawns, #3 = White mates in 3, #-3 = Black mates in 3. " +
+      'When you play against the user, do not use it to choose your own moves unless they ask.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        game_id: str('Analyse a game on this server (ongoing or finished). Only one of game_id/token, fen, pgn, library_game_id', { pattern: '^[A-Za-z0-9]{10}$' }),
+        token: str('Your token, instead of game_id'),
+        fen: str('Analyse this FEN', { maxLength: 100 }),
+        pgn: str('Analyse a PGN game (mainline; a [FEN] tag is honoured): its final position, or the one after "ply" moves', { maxLength: 60000 }),
+        library_game_id: int("Analyse a game saved in the user's web-app library (ids from list_library_games)", 1),
+        library_key: str("API key of the user's web-app account. Only with library_game_id; optional when the server has a default"),
+        ply: int('With a game, pgn or library game: the position after this many plies (half-moves). Default: the last position', 0),
+        lines: int('How many best lines to return (1-3, default 1)', 1, 3),
+        depth: int('Search depth in plies. Default and maximum: the server cap', 1, 60),
+        time_ms: int('Search time in ms (default 2000), up to the server cap', 100, 60_000),
       },
       additionalProperties: false,
     },
@@ -444,6 +473,108 @@ ${describe(s, link)}` };
         : data.total ? `No saved games past offset ${offset} (total ${data.total}).` : 'No saved games in this account.';
       return { s: { games, total: data.total }, text };
     }
+    case 'analyze_position': {
+      if (!backend.analyse) throw { status: 501, code: 'not_available', message: 'Stockfish analysis is only available on the HTTP /mcp endpoint of a server with analysis enabled' };
+      const token = optStr(a.token, 'token') || null;
+      const sources = ['fen', 'pgn', 'library_game_id'].filter((k) => a[k] !== undefined);
+      if (optStr(a.game_id, 'game_id') || token) sources.unshift('game_id/token');
+      if (sources.length !== 1) fail(sources.length ? `Give only one of game_id/token, fen, pgn, library_game_id (got ${sources.join(', ')})` : 'Give a position: game_id or token, fen, pgn or library_game_id');
+      const src = sources[0];
+      const ply = optInt(a.ply, 'ply');
+      if (ply !== undefined && src === 'fen') fail('"ply" needs a game, pgn or library_game_id');
+      if (a.library_key !== undefined && src !== 'library_game_id') fail('"library_key" only goes with library_game_id');
+      const want = optInt(a.lines, 'lines') ?? 1;
+      if (want < 1 || want > 3) fail('"lines" must be 1-3');
+      const depth = optInt(a.depth, 'depth');
+      const ms = optInt(a.time_ms, 'time_ms') ?? 2000;
+      if ((depth !== undefined && depth < 1) || ms < 100) fail('"depth" must be >= 1 and "time_ms" >= 100');
+
+      let base = DEFAULT_POSITION;
+      let moves = [];
+      let label;
+      if (src === 'game_id/token') {
+        const s = await backend.get(await gameId(token), token);
+        base = s.start_fen || DEFAULT_POSITION;
+        moves = s.moves.map((m) => m.uci);
+        label = `game ${s.game_id}`;
+      } else if (src === 'pgn') {
+        const c = new Chess();
+        try {
+          c.loadPgn(reqStr(a.pgn, 'pgn').replace(/\r\n?/g, '\n').replace(/^﻿/, ''));
+        } catch (e) {
+          throw { status: 400, code: 'invalid_pgn', message: `PGN not readable: ${e.message}` };
+        }
+        const h = c.history({ verbose: true });
+        base = h.length ? h[0].before : c.fen();
+        moves = h.map((m) => m.lan);
+        label = 'PGN';
+      } else if (src === 'library_game_id') {
+        const rec = await backend.library(optStr(a.library_key, 'library_key') || backend.libraryKey, { id: optInt(a.library_game_id, 'library_game_id') });
+        base = rec.startFen || DEFAULT_POSITION;
+        moves = Array.isArray(rec.moves) ? rec.moves : [];
+        label = `library game #${rec.id}`;
+      } else {
+        base = reqStr(a.fen, 'fen').trim().replace(/\s+/g, ' ');
+        label = 'FEN';
+      }
+      let chess;
+      try {
+        chess = new Chess(base);
+      } catch (e) {
+        throw { status: 400, code: 'invalid_fen', message: e.message };
+      }
+      const n = ply ?? moves.length;
+      if (n > moves.length) fail(`"ply" must be between 0 and ${moves.length} for this game`);
+      for (let i = 0; i < n; i++) {
+        try {
+          chess.move({ from: moves[i].slice(0, 2), to: moves[i].slice(2, 4), promotion: moves[i][4] });
+        } catch {
+          throw { status: 422, code: 'illegal_move', message: `Move ${i + 1} (${moves[i]}) is not legal in that position` };
+        }
+      }
+      if (moves.length) label += n < moves.length ? ` after ply ${n} of ${moves.length}` : ` after its last move (ply ${n})`;
+      const fen = chess.fen();
+      const turn = chess.turn() === 'w' ? 'white' : 'black';
+      const head = (rest) => `Stockfish analysis of ${label}: ${rest}\n\n${chess.ascii()}\nFEN: ${fen}`;
+      if (chess.isGameOver()) {
+        const over = chess.isCheckmate() ? 'checkmate' : chess.isStalemate() ? 'stalemate' : 'draw';
+        const what = over === 'checkmate' ? `checkmate, ${turn === 'white' ? 'black' : 'white'} has won` : over === 'stalemate' ? `stalemate (${turn} has no legal move)` : 'a draw (insufficient material, repetition or the 50-move rule)';
+        return { s: { fen, turn, over, depth: 0, lines: [] }, text: head(`the game is over here: ${what}. Nothing to analyse.`) };
+      }
+      let r;
+      try {
+        r = await backend.analyse(fen, { lines: want, depth, ms });
+      } catch (e) {
+        if (e.code !== undefined) throw e;
+        throw { status: 503, code: 'engine_unavailable', message: `Stockfish did not answer (${e.message}); try again` };
+      }
+      if (!r.lines.length) throw { status: 503, code: 'engine_unavailable', message: 'Stockfish returned no line; try again' };
+      const sign = turn === 'white' ? 1 : -1;
+      const lines = r.lines.map((l, i) => {
+        const c = new Chess(fen);
+        const san = [];
+        const uci = [];
+        for (const mv of l.pv.slice(0, 12)) {
+          try {
+            san.push({ san: c.move({ from: mv.slice(0, 2), to: mv.slice(2, 4), promotion: mv[4] }).san });
+            uci.push(mv);
+          } catch {
+            break;
+          }
+        }
+        const cp = l.cp === null ? null : l.cp * sign;
+        const mate = l.mate === null ? null : l.mate * sign;
+        const score = mate !== null ? `#${mate}` : `${cp >= 0 ? '+' : ''}${(cp / 100).toFixed(2)}`;
+        return { rank: i + 1, cp, mate, score, depth: l.depth, best_move: uci[0] ?? null, pv_uci: uci, pv_san: moveList(san, fen) };
+      });
+      const lim = backend.analysisLimits;
+      const capped = lim && ((depth ?? 0) > lim.depth || ms > lim.ms) ? ` Server caps: depth ${lim.depth}, ${lim.ms} ms.` : '';
+      const rows = lines.map((l) => `${l.rank}. ${l.score}  best ${l.best_move}: ${l.pv_san}  (UCI: ${l.pv_uci.join(' ')})`);
+      return {
+        s: { fen, turn, depth: r.depth, lines },
+        text: `${head(`${turn} to move, depth ${r.depth}. Scores are from White's point of view (+ is good for White, #N = mate in N, negative = Black mates)${lines.length > 1 ? `; lines are ordered best first for ${turn}` : ''}.${capped}`)}\n\n${rows.join('\n')}`,
+      };
+    }
     default:
       throw new RpcError(E.params, `Unknown tool: ${name}`);
   }
@@ -457,6 +588,9 @@ ${describe(s, link)}` };
 export function mcpServer(backend, { name = 'chess-bot-api', version = '1.0.0', link = (id, token) => `/?game=${id}${token ? `#token=${token}` : ''}` } = {}) {
   const serverInfo = { name, title: 'Chess bot API', version };
   const meta = { 'io.modelcontextprotocol/serverInfo': serverInfo };
+  // Engine analysis is only offered where the transport has an engine (POST /mcp, not stdio).
+  const TOOLS = backend.analyse ? ALL_TOOLS : ALL_TOOLS.filter((t) => t.name !== 'analyze_position');
+  const INSTRUCTIONS = backend.analyse ? `${BASE_INSTRUCTIONS}\n${ANALYSIS_NOTE}` : BASE_INSTRUCTIONS;
 
   async function dispatch(method, params, session) {
     if (method === 'initialize') {

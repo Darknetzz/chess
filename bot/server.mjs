@@ -40,6 +40,10 @@ const engines = enginePool({
   maxDepth: envInt('BOT_ENGINE_MAX_DEPTH', 30),
   maxMs: envInt('BOT_ENGINE_MAX_MS', 2000),
 });
+// Engines for the MCP analyze_position tool: a pool of their own, so analysis never delays engine moves in live games.
+// BOT_ANALYSIS_MAX_PROCS=0 turns the tool off.
+const ANALYSIS = { procs: process.env.BOT_ANALYSIS_MAX_PROCS === '0' ? 0 : envInt('BOT_ANALYSIS_MAX_PROCS', 1), depth: envInt('BOT_ANALYSIS_MAX_DEPTH', 22), ms: envInt('BOT_ANALYSIS_MAX_MS', 5000) };
+const analysers = ANALYSIS.procs > 0 ? enginePool({ maxProcs: ANALYSIS.procs, maxDepth: ANALYSIS.depth, maxMs: ANALYSIS.ms, hash: 64 }) : null;
 
 // ---------- storage ----------
 mkdirSync(DATA_DIR, { recursive: true });
@@ -1025,6 +1029,10 @@ function mcpBackend(req, signal) {
       q.history.all({ status, player, limit }).map(({ id }) => load(id)).filter(Boolean).map(state),
     library: (key, query) => libraryFetch(LIBRARY_API_URL, key, query),
     libraryKey: MCP_LIBRARY_KEY || undefined,
+    ...(analysers && {
+      analyse: (fen, opts) => analysers.analyse(cleanFen(fen), opts),
+      analysisLimits: { depth: ANALYSIS.depth, ms: ANALYSIS.ms },
+    }),
   };
 }
 
@@ -1169,6 +1177,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
     server.close();
     server.closeAllConnections();
     engines.close();
+    analysers?.close();
     db.close();
     process.exit(0);
   });

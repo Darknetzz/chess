@@ -49,8 +49,10 @@ class Proc {
  * Pool of at most `maxProcs` engines with a FIFO queue.
  * bestMove(fen, level, capMs?) resolves with a UCI move or null (no legal move); capMs caps the search time.
  * evaluate(fen) resolves with { cp, mate } for the side to move.
+ * analyse(fen, { lines, depth, ms }) resolves with { depth, lines: [{ cp, mate, depth, pv }] }, best line first.
+ * hash: MB of hash per engine.
  */
-export function enginePool({ maxProcs = 2, maxDepth = 30, maxMs = 2000 } = {}) {
+export function enginePool({ maxProcs = 2, maxDepth = 30, maxMs = 2000, hash = 16 } = {}) {
   const idle = [];
   const queue = [];
   let running = 0;
@@ -59,7 +61,7 @@ export function enginePool({ maxProcs = 2, maxDepth = 30, maxMs = 2000 } = {}) {
     const p = new Proc();
     p.send('uci');
     await p.until((l) => l === 'uciok', 15_000);
-    p.send('setoption name Threads value 1', 'setoption name Hash value 16', 'isready');
+    p.send('setoption name Threads value 1', `setoption name Hash value ${hash}`, 'isready');
     await p.until((l) => l === 'readyok', 15_000);
     return p;
   }
@@ -106,11 +108,54 @@ export function enginePool({ maxProcs = 2, maxDepth = 30, maxMs = 2000 } = {}) {
     }
   }
 
+  /**
+   * Full-strength analysis of fen with up to 3 lines (MultiPV), within the pool's depth and time caps.
+   * Scores are from the side to move's point of view; pv is a list of UCI moves. No legal move: no lines.
+   */
+  async function analyse(fen, { lines = 1, depth, ms } = {}) {
+    const n = Math.max(1, Math.min(3, lines | 0));
+    const d = Math.max(1, Math.min(depth | 0 || maxDepth, maxDepth));
+    const t = Math.max(100, Math.min(ms | 0 || maxMs, maxMs));
+    let p = idle.pop();
+    if (!p || p.dead) p = await fresh();
+    try {
+      const byDepth = new Map(); // depth -> (multipv rank -> exact line)
+      p.send('setoption name Skill Level value 20', `setoption name MultiPV value ${n}`, 'ucinewgame', `position fen ${fen}`, `go depth ${d} movetime ${t}`);
+      await p.until((l) => {
+        const at = l.indexOf(' pv ');
+        const m = /\bscore (cp|mate) (-?\d+)/.exec(l);
+        if (l.startsWith('info ') && at > 0 && m && !/\b(lowerbound|upperbound)\b/.test(l)) {
+          const dep = +(/\bdepth (\d+)/.exec(l)?.[1] ?? 0);
+          if (!byDepth.has(dep)) byDepth.set(dep, new Map());
+          byDepth.get(dep).set(+(/\bmultipv (\d+)/.exec(l)?.[1] ?? 1), {
+            cp: m[1] === 'cp' ? +m[2] : null,
+            mate: m[1] === 'mate' ? +m[2] : null,
+            depth: dep,
+            pv: l.slice(at + 4).trim().split(/\s+/),
+          });
+        }
+        return l.startsWith('bestmove');
+      }, t + 10_000);
+      p.send('setoption name MultiPV value 1'); // the process goes back to the pool for other searches
+      idle.push(p);
+      // The deepest iteration that reported every line: one cut short by the time limit would mix depths.
+      const full = Math.max(0, ...[...byDepth.values()].map((v) => v.size));
+      const best = Math.max(0, ...[...byDepth].filter(([, v]) => v.size === full).map(([k]) => k));
+      const found = byDepth.get(best) ?? new Map();
+      const out = [...found.keys()].sort((a, b) => a - b).slice(0, n).map((k) => found.get(k));
+      return { depth: out[0]?.depth ?? 0, lines: out };
+    } catch (e) {
+      p.kill();
+      throw e;
+    }
+  }
+
   function pump() {
     while (running < maxProcs && queue.length) {
       const job = queue.shift();
       running++;
-      (job.eval ? evaluate(job.fen) : search(job.fen, job.level, job.capMs))
+      job
+        .run()
         .then(job.resolve, job.reject)
         .finally(() => {
           running--;
@@ -119,17 +164,16 @@ export function enginePool({ maxProcs = 2, maxDepth = 30, maxMs = 2000 } = {}) {
     }
   }
 
+  const enqueue = (run) =>
+    new Promise((resolve, reject) => {
+      queue.push({ run, resolve, reject });
+      pump();
+    });
+
   return {
-    bestMove: (fen, level, capMs) =>
-      new Promise((resolve, reject) => {
-        queue.push({ fen, level, capMs, resolve, reject });
-        pump();
-      }),
-    evaluate: (fen) =>
-      new Promise((resolve, reject) => {
-        queue.push({ eval: true, fen, resolve, reject });
-        pump();
-      }),
+    bestMove: (fen, level, capMs) => enqueue(() => search(fen, level, capMs)),
+    evaluate: (fen) => enqueue(() => evaluate(fen)),
+    analyse: (fen, opts) => enqueue(() => analyse(fen, opts)),
     close: () => idle.splice(0).forEach((p) => p.kill()),
   };
 }

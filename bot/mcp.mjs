@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // MCP server over stdio for the bot API: create_game, make_move, get_board, resign, abort, draw, takeback, set_analysis, get_pgn,
-// list_games, list_library_games. Calls the REST API at BOT_API_URL (default http://localhost:3000); the saved-games library is
+// list_games, list_library_games (analyze_position needs the server's engine: POST /mcp only). Calls the REST API at BOT_API_URL (default http://localhost:3000); the saved-games library is
 // api/games.php on the same site, read with a web-app API key (tool argument, or LIBRARY_KEY as the default). No npm deps.
 //   {"command": "node", "args": ["bot/mcp.mjs"], "env": {"BOT_API_URL": "https://chess.example.com", "LIBRARY_KEY": "ck_…"}}
 import { createInterface } from 'node:readline';
