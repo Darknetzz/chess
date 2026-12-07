@@ -40,7 +40,7 @@ const state = {
   history: [], // [{ from, to, promotion, san }]
   ply: 0, // number of history moves applied to the shown position
   humanColor: 'w',
-  resigned: null, // colour that resigned the live game
+  resigned: null, // how the live game ended early: colour that resigned, or 'draw' (agreed with the bot)
   gameId: null, // id in the store (number = account, string = local)
   createdAt: null,
   gameToken: 0, // bumps whenever a different game becomes live
@@ -61,6 +61,9 @@ let pendingAnim = null;
 let autoplayTimer = null;
 let premoves = []; // online games: moves queued during the opponent's turn [{ from, to, promotion }]
 let pendingMove = null; // online games with "confirm moves": played on the board, not sent yet { from, to, promotion, san }
+// Local game vs Stockfish: its answer to a draw offer, shown in the status line until the position changes.
+let drawNote = null; // { key, text, deciding }
+const localDrawKey = () => `${state.gameToken}|${state.history.length}`;
 // Server-refereed bot API game (?game=<id>[#token=<t>]). Every live game except the local analysis board is one.
 // { id, token, engineToken, engineLevel, invite, botToken, saved, side, server, busy, engineBusy, error }
 const joinedByLink = /token=/.test(location.hash + location.search); // opened an invite (play-as) link
@@ -82,8 +85,9 @@ function rebuild() {
   }
 }
 
-/** Outcome of a chess.js position (+ resignation) as { result, termination }. */
+/** Outcome of a chess.js position (+ resignation or agreed draw) as { result, termination }. */
 function outcomeOf(g, resigned) {
+  if (resigned === 'draw') return { result: '1/2-1/2', termination: 'Draw agreed' };
   if (resigned) return { result: resigned === 'w' ? '0-1' : '1-0', termination: `${COLOR_NAME[resigned]} resigned` };
   if (g.isCheckmate()) return { result: g.turn() === 'w' ? '0-1' : '1-0', termination: 'Checkmate' };
   if (g.isStalemate()) return { result: '1/2-1/2', termination: 'Stalemate' };
@@ -132,7 +136,7 @@ function restore() {
     state.history = history;
     state.ply = Math.max(0, Math.min(history.length, data.ply ?? history.length));
     state.humanColor = data.humanColor === 'b' ? 'b' : 'w';
-    state.resigned = ['w', 'b'].includes(data.resigned) ? data.resigned : null;
+    state.resigned = ['w', 'b', 'draw'].includes(data.resigned) ? data.resigned : null;
     state.gameId = typeof data.gameId === 'number' || typeof data.gameId === 'string' ? data.gameId : null;
     state.createdAt = Number.isInteger(data.createdAt) ? data.createdAt : null;
     state.assisted = data.assisted === true;
@@ -456,6 +460,40 @@ function newGame(fen = DEFAULT_POSITION, history = []) {
   maybeBotMove();
 }
 
+/** Offer the in-browser Stockfish a draw; it accepts like the online engine does (eval ≤ +0.5 for it, or it's getting mated). */
+async function offerLocalDraw() {
+  if (!isBot() || !inProgress() || drawNote?.deciding) return;
+  if (!(await confirmIf(true, 'Offer a draw?'))) return;
+  if (!isBot() || !inProgress()) return;
+  cancelBot();
+  if (!atEnd()) goTo(state.history.length);
+  const key = localDrawKey();
+  const fen = game.fen();
+  drawNote = { key, text: 'Stockfish is deciding on your draw offer…', deciding: true };
+  update();
+  let sc = null;
+  try {
+    sc = await engine.evaluate(fen);
+  } catch (err) {
+    engineError = `Stockfish: ${err.message || err}`;
+  }
+  // The position changed (a move, undo or new game) while it thought: the offer lapses.
+  if (localDrawKey() !== key || game.fen() !== fen || !inProgress()) {
+    if (drawNote?.key === key) drawNote = null;
+    return update();
+  }
+  const sign = game.turn() === state.humanColor ? -1 : 1; // score is for the side to move
+  const accept = !!sc && (sc.mate != null ? sign * sc.mate < 0 : sign * sc.cp <= 50);
+  drawNote = { key, text: sc ? (accept ? '' : 'Stockfish declined the draw') : 'Draw offer not answered', deciding: false };
+  if (accept) {
+    drawNote = null;
+    state.resigned = 'draw';
+    if (state.settings.sound) playSound('end', state.settings.volume);
+  }
+  update();
+  if (!accept) maybeBotMove();
+}
+
 async function resign() {
   if (remote) return remoteResign();
   if (!inProgress()) return;
@@ -563,7 +601,8 @@ function statusText() {
     return s;
   }
   const t = COLOR_NAME[game.turn()];
-  if (state.resigned && atEnd()) s = `${COLOR_NAME[state.resigned]} resigned — ${COLOR_NAME[opposite(state.resigned)]} wins`;
+  if (state.resigned === 'draw' && atEnd()) s = 'Draw agreed';
+  else if (state.resigned && atEnd()) s = `${COLOR_NAME[state.resigned]} resigned — ${COLOR_NAME[opposite(state.resigned)]} wins`;
   else if (game.isCheckmate()) s = `Checkmate — ${COLOR_NAME[opposite(game.turn())]} wins`;
   else if (game.isStalemate()) s = 'Draw — stalemate';
   else if (game.isInsufficientMaterial()) s = 'Draw — insufficient material';
@@ -573,6 +612,7 @@ function statusText() {
   else s = `${t} to move${game.inCheck() ? ' — check!' : ''}`;
   if (!atEnd()) s += ` · viewing move ${state.ply}/${state.history.length}`;
   if (state.assisted) s += ' · assisted';
+  if (drawNote?.key === localDrawKey()) s += ` · ${drawNote.text}`;
   if (saveError) s += ` · ${saveError}`;
   return s;
 }
@@ -738,6 +778,10 @@ function update() {
     setButton($('#replay-continue'), null, r.result === '*' && atEnd() ? 'Resume game' : 'Continue from here');
   }
   $('#resign').prop('disabled', remote ? !remote.side || isOver() : !inProgress());
+  if (!remote) {
+    $('#draw-btn').prop('hidden', !isBot() || !inProgress() || state.history.length < 2).prop('disabled', !!drawNote?.deciding);
+    setButton($('#draw-btn'), null, drawNote?.deciding ? 'Draw offered' : 'Offer draw');
+  }
   $('#modal-load').prop('hidden', !!remote);
   $('#confirm-bar').prop('hidden', !pendingMove);
   renderNet();
@@ -1250,6 +1294,7 @@ $('#abort').on('click', async () => {
   remoteAction(() => botApi.abort(remote.id, remote.token), 'Abort');
 });
 $('#draw-btn').on('click', async () => {
+  if (!remote) return offerLocalDraw();
   if (!remote?.side || !(await confirmIf(true, 'Offer a draw?'))) return;
   remoteAction(() => botApi.draw(remote.id, remote.token, 'offer'), 'Draw offer');
 });
