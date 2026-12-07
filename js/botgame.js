@@ -89,4 +89,7 @@ export const botApi = {
   draw: (id, token, action) => req(`${id}/draw`, { method: 'POST', body: { token, action } }),
   takeback: (id, token, action, opponentToken) => req(`${id}/takeback`, { method: 'POST', body: { token, action, opponent_token: opponentToken } }),
   setName: (id, token, name) => req(`${id}/name`, { method: 'POST', body: { token, name } }),
+  /** Tie the token's side to the logged-in account (the server reads the session cookie); no-op for guests. */
+  claim: (id, token) => req(`${id}/claim`, { method: 'POST', body: { token } }),
+  stats: (user) => req(`stats?user=${encodeURIComponent(user)}`),
 };

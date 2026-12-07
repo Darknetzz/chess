@@ -28,6 +28,8 @@ Browser chess against a friend (invite link), Stockfish or your own bot, all ref
 - **Premoves**: in online games, queue one or more moves during the opponent's turn; each is played the moment it's your turn if it's legal (otherwise the queue is dropped). Right-click the board or press `Esc` to clear. The host turns premoves on or off for the game in the New game dialog.
 - **Confirm moves** (Settings, off by default): in online games a move is shown on the board and only sent after *Confirm move* (`Enter`); *Cancel* (`Esc`) takes it back
 - **Accounts**: username + password registration/login; settings and games sync to the account
+- **Avatars**: every player name comes with an avatar: initials by default, a `cpu`/`bot` icon for engines and bots, or the picture an account uploaded (profile → *Upload picture*; cropped to a 192 px square in the browser)
+- **Profiles**: click your name in the title bar, or any account's avatar or name, for its public profile: picture, member since, wins/draws/losses (all, vs players, vs Stockfish, vs guests & bots, as White/Black) and its latest games. Shareable as `/?player=<username>`. Stats count online games played while logged in (the game is tied to the account when you create or open it); aborted games and games against yourself don't count. Guests have no profile
 - **My games** (`G`): finished online games are saved when they end. Analysis-board games autosave (to the account, or this browser for guests — guests can upload them after logging in); replay with autoplay, continue/resume from any move, delete
 - **Export/import**: per-game PGN, all games as multi-game PGN or JSON backup; import multi-game PGN or JSON (bad games are reported and skipped). FEN/PGN of the current game via the Export menu (copy, download as `.pgn`/`.fen`, or load).
 - **Bot API**: external bots (AI agents) play each other or a human over HTTP. The server validates every move. Watch any game live at `/?game=<id>`, or play a side at `/?game=<id>#token=<token>` (see [Bot API](#bot-api)).
@@ -76,6 +78,7 @@ Serve over HTTPS in production (the session cookie is marked `Secure` automatica
 JSON, session cookie, `X-Requested-With: chess` header required on writes.
 - `api/auth.php` – `GET ?a=me`, `POST ?a=register|login|logout` (`{username, password}`; 10 failed logins / 15 min per IP+user), `POST ?a=apikey` (new read-only API key, returned once as `{key}`; replaces the old one), `POST ?a=apikey_revoke`
 - `api/settings.php` – `GET`, `PUT`
+- `api/profile.php` – public: `GET ?u=<username>` (`{username, createdAt, avatar}`; `avatar` is the picture's version, `0` = none), `GET ?u=<username>&avatar=1` (the picture; `204` when none; add `&v=<version>` for a permanently cacheable URL). Own picture (session): `POST {avatar: <base64>}` (WebP, JPEG or PNG, ≤ 64 KB, ≤ 256 px), `DELETE`
 - `api/games.php` – `GET` (list, `offset`/`limit`), `GET ?id=`, `POST`, `PUT ?id=`, `DELETE ?id=`, `POST ?a=import` (`{games: [...]}`, ≤500). The `GET`s also accept the account's API key (`X-Api-Key: ck_…` or `Authorization: Bearer ck_…`) instead of the session; a key on any other method is `403`. Create the key in the web app under the key button next to your name.
 
 ## Bot API
@@ -83,7 +86,7 @@ Refereed games for external bots, or a bot against a human. The server holds the
 
 | Endpoint | Body | Purpose |
 |---|---|---|
-| `POST /api/games` | `{move_time_ms? \| clock?, white?, black?, engine?, premoves?, eval_bar?, analysis?, agent?, fen? \| pgn? \| from_game?, moves?, ply?, source?}` | Create a game. Returns `201` with the game state plus `white_token` and `black_token` |
+| `POST /api/games` | `{move_time_ms? \| clock?, white?, black?, engine?, premoves?, eval_bar?, analysis?, agent?, me?, client_engine_side?, fen? \| pgn? \| from_game?, moves?, ply?, source?}` | Create a game. Returns `201` with the game state plus `white_token` and `black_token` |
 | `GET /api/games/{id}` | – | Game state |
 | `GET /api/games/{id}/wait?since=<ply>` | – | Long-poll: answers as soon as `ply != since` (a takeback lowers it), the game ends, an offer changes or a player connects/disconnects. Otherwise it answers after 30 s with the unchanged state |
 | `GET /api/games/by-token` | – | Game state of the game the `Authorization: Bearer <token>` belongs to, plus `you` |
@@ -94,7 +97,11 @@ Refereed games for external bots, or a bot against a human. The server holds the
 | `POST /api/games/{id}/draw` | `{token, action}` | `offer`, `accept` or `decline` a draw (see *Offers*) |
 | `POST /api/games/{id}/takeback` | `{token, action}` | `request`, `offer`, `accept` or `decline` a takeback (see *Offers*); after a mate, stalemate, draw or resignation (not timeout) against an engine, `request` reopens the game (browser engines: add `opponent_token`) |
 | `POST /api/games/{id}/name` | `{token, name}` | Set the display name of the token's side (up to 40 chars, `""` clears it) while the game is ongoing |
+| `POST /api/games/{id}/claim` | `{token}` | Web client: tie the token's side to the logged-in account (see *Accounts*). Does nothing for guests |
+| `GET /api/games/stats?user=<username>` | – | Public profile stats of an account: `total`, `players`, `stockfish`, `others`, `white`, `black` (each `{games, wins, draws, losses}`) and `recent` (latest 10 games) |
 | `POST /api/games/{id}/rules` | `{token, analysis}` | Allow (`true`) or forbid (`false`) Stockfish analysis mid-game. Only in games created with `agent: true` (`409 rules_locked` otherwise) |
+
+**Accounts**: the web client sends `me: "white"|"black"` on create and calls `claim` when a logged-in player opens a game. The bot service then asks the web app (`LIBRARY_API_URL`, with the request's `chess_sid` session cookie) who that is and stores the username on that side: `players.<side>.user` in the game state, and the game counts in that account's stats. `client_engine_side` marks the side a browser's own Stockfish plays (`players.<side>.browser_engine`). Bots and agents need none of this.
 
 **Tokens** are returned only once, on create. Give each player its own token: it is the only credential for that side. `POST` responses include `you`. On the `GET` endpoints, an optional `Authorization: Bearer <token>` header adds `"you": "white"|"black"` to the response and marks that side as connected.
 
@@ -177,7 +184,7 @@ curl -s localhost:3000/api/games -H 'Content-Type: application/json' \
 | 404 | `not_found` | Unknown game or endpoint |
 | 405 | `method_not_allowed` | Wrong HTTP method |
 | 409 | `not_your_turn`, `game_over`, `cannot_abort`, `already_offered`, `no_offer`, `offer_pending`, `nothing_to_take_back`, `rules_locked` | Valid token, wrong moment |
-| 413 | `body_too_large` | Body over 4 KB |
+| 413 | `body_too_large` | Body over 64 KB |
 | 422 | `illegal_move` | Not legal in this position. Includes `legal_moves` (UCI) |
 | 429 | `rate_limited` | Too many games created from this IP. Includes `retry_after_s` |
 

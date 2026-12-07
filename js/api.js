@@ -12,7 +12,7 @@ export class ApiError extends Error {
 export const api = {
   available: false,
   registration: false,
-  user: null, // { username, settings }
+  user: null, // { username, settings, apiKey, avatar } (avatar: picture version, 0 = none)
 
   async req(path, { method = 'GET', body } = {}) {
     const res = await fetch(new URL(path, BASE), {
@@ -60,5 +60,8 @@ export const api = {
   createGame: (g) => api.req('games.php', { method: 'POST', body: g }),
   updateGame: (id, g) => api.req(`games.php?id=${encodeURIComponent(id)}`, { method: 'PUT', body: g }),
   deleteGame: (id) => api.req(`games.php?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getProfile: (user) => api.req(`profile.php?u=${encodeURIComponent(user)}`),
+  setAvatar: (base64) => api.req('profile.php', { method: 'POST', body: { avatar: base64 } }),
+  removeAvatar: () => api.req('profile.php', { method: 'DELETE' }),
   importGames: (games) => api.req('games.php?a=import', { method: 'POST', body: { games } }),
 };

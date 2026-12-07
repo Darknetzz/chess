@@ -162,9 +162,24 @@ if (db.prepare('PRAGMA user_version').get().user_version < 9) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 10) {
+  // Web-app account (username) playing each side, verified through the web app's session; NULL = guest, bot or agent.
+  // client_engine_side: the side a browser's own Stockfish plays (told by the creator; only sorts the game in profile stats).
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN white_user TEXT COLLATE NOCASE;
+    ALTER TABLE games ADD COLUMN black_user TEXT COLLATE NOCASE;
+    ALTER TABLE games ADD COLUMN client_engine_side TEXT;
+    CREATE INDEX IF NOT EXISTS games_white_user ON games(white_user);
+    CREATE INDEX IF NOT EXISTS games_black_user ON games(black_user);
+    PRAGMA user_version = 10;
+    COMMIT;
+  `);
+}
 const q = {
   insert: db.prepare(`INSERT INTO games (id, created_at, white_hash, black_hash, move_time_ms, deadline_at, white_name, black_name, engine_side, engine_level,
-    clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   get: db.prepare('SELECT * FROM games WHERE id = ?'),
   ongoing: db.prepare(`SELECT * FROM games WHERE status = 'ongoing'`),
   save: db.prepare(`UPDATE games SET moves = ?, status = ?, result = ?, reason = ?, last_move_at = ?, deadline_at = ?, white_ms = ?, black_ms = ?, joined_at = ?,
@@ -178,6 +193,11 @@ const q = {
     ORDER BY created_at DESC LIMIT :limit`),
   restart: db.prepare('UPDATE games SET deadline_at = ?, last_move_at = ?, joined_at = ? WHERE id = ?'),
   name: { w: db.prepare('UPDATE games SET white_name = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_name = ? WHERE id = ?') },
+  user: { w: db.prepare('UPDATE games SET white_user = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_user = ? WHERE id = ?') },
+  // Finished games of an account, newest first (profile stats). Aborted games and games against oneself don't count.
+  byUser: db.prepare(`SELECT id, created_at, last_move_at, status, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side
+    FROM games WHERE (white_user = :user OR black_user = :user) AND status NOT IN ('ongoing', 'aborted')
+    AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user) ORDER BY created_at DESC`),
 };
 
 const hash = (t) => createHash('sha256').update(t).digest('hex');
@@ -416,7 +436,13 @@ function state(g) {
     players: Object.fromEntries(
       ['w', 'b'].map((c) => [
         SIDE[c],
-        { name: r[`${SIDE[c]}_name`] || null, engine: r.engine_side === c ? { level: r.engine_level } : null, connected: connected(g, c) },
+        {
+          name: r[`${SIDE[c]}_name`] || null,
+          user: r[`${SIDE[c]}_user`] || null, // web-app account playing this side
+          engine: r.engine_side === c ? { level: r.engine_level } : null,
+          browser_engine: r.client_engine_side === c,
+          connected: connected(g, c),
+        },
       ]),
     ),
     move_time_ms: r.move_time_ms,
@@ -610,7 +636,78 @@ function startPosition(body) {
   return { fen, source };
 }
 
-function create(body, req) {
+// ---------- accounts (web app) ----------
+const USER_RE = /^[A-Za-z0-9_-]{3,24}$/;
+const WHO_TTL_MS = 60_000;
+const whoCache = new Map(); // session id -> { user, at }
+
+/**
+ * Username of the web-app account the request's session cookie belongs to, or null (guest, or the web app is unreachable).
+ * The browser's cookie reaches us through the same-origin proxy; the web app is asked who it is.
+ */
+async function whoami(req) {
+  const sid = /(?:^|;\s*)chess_sid=([A-Za-z0-9,-]{16,256})/.exec(req.headers.cookie || '')?.[1];
+  if (!sid) return null;
+  const hit = whoCache.get(sid);
+  if (hit && Date.now() - hit.at < WHO_TTL_MS) return hit.user;
+  let user = null;
+  try {
+    const r = await fetch(`${LIBRARY_API_URL.replace(/\/+$/, '')}/api/auth.php?a=me`, { headers: { Cookie: `chess_sid=${sid}` }, signal: AbortSignal.timeout(2000) });
+    const name = r.ok ? (await r.json())?.user?.username : null;
+    if (typeof name === 'string' && USER_RE.test(name)) user = name;
+  } catch {
+    return null; // not cached: try again next time
+  }
+  if (whoCache.size > 5000) whoCache.clear();
+  whoCache.set(sid, { user, at: Date.now() });
+  return user;
+}
+
+/** Bind the logged-in account to the token's side (once, while the game is on). Guests and engine sides are left alone. */
+function claim(g, body, user) {
+  const side = authSide(g, body.token);
+  touch(g, side);
+  const r = g.row;
+  const col = `${SIDE[side]}_user`;
+  if (user && !r[col] && r.status === 'ongoing' && r.engine_side !== side && r.client_engine_side !== side) {
+    r[col] = user;
+    q.user[side].run(user, r.id);
+    if (!r[`${SIDE[side]}_name`]) {
+      r[`${SIDE[side]}_name`] = user; // no name chosen yet: play under the account's
+      q.name[side].run(user, r.id);
+    }
+    wake(g);
+  }
+  return state(g);
+}
+
+/** Public profile stats of an account: W/D/L by opponent kind and by colour, and its latest games. */
+function stats(user) {
+  if (typeof user !== 'string' || !USER_RE.test(user)) throw err(400, 'invalid_user', '"user" must be an account username');
+  const blank = () => ({ games: 0, wins: 0, draws: 0, losses: 0 });
+  const out = { user, total: blank(), players: blank(), stockfish: blank(), others: blank(), white: blank(), black: blank(), recent: [] };
+  const lower = user.toLowerCase();
+  for (const r of q.byUser.all({ user })) {
+    const me = (r.white_user || '').toLowerCase() === lower ? 'w' : 'b';
+    const opp = me === 'w' ? 'b' : 'w';
+    const oppUser = r[`${SIDE[opp]}_user`];
+    const kind = r.engine_side === opp || r.client_engine_side === opp ? 'stockfish' : oppUser ? 'players' : 'others';
+    const res = r.result === '1/2-1/2' ? 'draws' : (r.result === '1-0') === (me === 'w') ? 'wins' : 'losses';
+    for (const k of ['total', kind, SIDE[me]]) {
+      out[k].games++;
+      out[k][res]++;
+    }
+    if (out.recent.length < 10) {
+      out.recent.push({
+        game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, result: r.result, kind,
+        opponent: { name: r[`${SIDE[opp]}_name`] || null, user: oppUser || null },
+      });
+    }
+  }
+  return out;
+}
+
+function create(body, req, user = null) {
   let clock = null;
   if (body.clock != null) {
     const c = body.clock;
@@ -649,6 +746,14 @@ function create(body, req) {
   if (body.agent != null && typeof body.agent !== 'boolean') throw err(400, 'invalid_agent', '"agent" must be true or false');
   const autoTb = body.auto_takeback == null ? null : { white: 'w', black: 'b', both: 'both' }[body.auto_takeback];
   if (body.auto_takeback != null && !autoTb) throw err(400, 'invalid_auto_takeback', '"auto_takeback" must be "white", "black" or "both"');
+  // Browser games: "me" = the side the creator plays (bound to their account when logged in), "client_engine_side" = their browser's Stockfish.
+  if (body.me != null && !SIDE_CODE[body.me]) throw err(400, 'invalid_me', '"me" must be "white" or "black"');
+  if (body.client_engine_side != null && (!SIDE_CODE[body.client_engine_side] || body.client_engine_side === body.me || SIDE_CODE[body.client_engine_side] === engine?.side)) {
+    throw err(400, 'invalid_client_engine_side', '"client_engine_side" must be the "white" or "black" side nobody else plays');
+  }
+  const mine = SIDE_CODE[body.me];
+  const users = { w: null, b: null };
+  if (user && mine && mine !== engine?.side) users[mine] = user;
   const start = startPosition(body);
   rateLimit(clientIp(req));
   const tokens = { white: randomBytes(32).toString('base64url'), black: randomBytes(32).toString('base64url') };
@@ -657,7 +762,7 @@ function create(body, req) {
   do id = newId(); while (q.get.get(id));
   q.insert.run(id, now, hash(tokens.white), hash(tokens.black), ms, now + JOIN_MS, names.white, names.black, engine?.side ?? null, engine?.level ?? null,
     clock?.initial ?? null, clock?.inc ?? null, clock?.initial ?? null, clock?.initial ?? null, body.premoves === false ? 0 : 1, body.eval_bar === true ? 1 : 0, body.analysis === true ? 1 : 0, body.agent === true ? 1 : 0,
-    start.fen, start.source, autoTb);
+    start.fen, start.source, autoTb, users.w, users.b, SIDE_CODE[body.client_engine_side] ?? null);
   const g = load(id);
   const out = { ...state(g) };
   // The server plays the engine side, so its token is never handed out.
@@ -1107,13 +1212,20 @@ async function handleMcp(req, res) {
   return send(res, code === RPC.version || code === RPC.headerMismatch || code === RPC.invalid ? 400 : 200, reply);
 }
 
-const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|abort|draw|takeback|rules|pgn))?)?\/?$/;
+const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|pgn))?)?\/?$/;
 const POST_ACTIONS = { move, name: rename, resign, abort, draw, takeback, rules };
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/healthz') return send(res, 200, { ok: true });
   if (url.pathname === '/mcp') return handleMcp(req, res);
+  if (url.pathname === '/api/games/stats') {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      throw err(405, 'method_not_allowed', 'Use GET for this endpoint');
+    }
+    return send(res, 200, stats(url.searchParams.get('user')));
+  }
   const m = url.pathname.match(ROUTE);
   if (!m) throw err(404, 'not_found', 'Unknown endpoint');
   const [, id, action] = m;
@@ -1122,7 +1234,10 @@ async function handle(req, res) {
     res.setHeader('Allow', want);
     throw err(405, 'method_not_allowed', `Use ${want} for this endpoint`);
   }
-  if (!id) return send(res, 201, create(await readJson(req), req));
+  if (!id) {
+    const body = await readJson(req);
+    return send(res, 201, create(body, req, body.me ? await whoami(req) : null));
+  }
   // Optional "Authorization: Bearer <token>" adds "you": the side that token plays.
   const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '')?.[1];
   if (id === 'by-token') {
@@ -1142,7 +1257,7 @@ async function handle(req, res) {
     return s && send(res, 200, side ? { ...s, you: SIDE[side] } : s);
   }
   const body = await readJson(req);
-  const s = POST_ACTIONS[action](g, body);
+  const s = action === 'claim' ? claim(g, body, await whoami(req)) : POST_ACTIONS[action](g, body);
   return send(res, 200, { ...s, you: SIDE[authSide(g, body.token)] });
 }
 

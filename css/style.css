@@ -603,3 +603,65 @@ button[hidden] { display: none; }
 .pv-side { position: relative; display: inline-flex; padding: 1px; border-radius: 4px; background: var(--light); }
 .pv-side img { width: 22px; height: 22px; }
 .pv-side-random img + img { position: absolute; inset: 1px; clip-path: inset(0 0 0 50%); }
+
+/* ---- Avatars & profiles ------------------------------------------------ */
+.avatar {
+  --sz: 28px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--sz);
+  height: var(--sz);
+  border-radius: 50%;
+  overflow: hidden;
+  background: hsl(var(--hue, 210) 45% 42%);
+  color: #fff;
+  font-size: calc(var(--sz) * 0.42);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  vertical-align: middle;
+  user-select: none;
+}
+.avatar.av-sm { --sz: 20px; }
+.avatar.av-lg { --sz: 34px; }
+.avatar.av-xl { --sz: 96px; }
+.avatar.av-sys { background: var(--btn); color: var(--muted); }
+.avatar > .icon { width: 60%; height: 60%; }
+.avatar .av-img { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; object-fit: cover; }
+[data-user] { cursor: pointer; }
+.avatar[data-user]:hover, .avatar[data-user]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+span[data-user]:not(.avatar):hover { text-decoration: underline; }
+.pl { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; vertical-align: middle; }
+.pl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.captured .avatar { margin-right: 8px; }
+.account-avatar { display: inline-flex; }
+.account-avatar > .icon { color: var(--muted); }
+.replay-title .pl { vertical-align: -5px; }
+.go-players { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; margin: 0 0 10px; font-weight: 600; }
+dialog.profile-dialog { width: min(560px, 94vw); }
+.profile-head { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
+.profile-head h2 { margin: 0 0 2px; overflow-wrap: anywhere; }
+.profile-head p { margin: 0; font-size: 13px; }
+.profile-edit { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.profile-edit[hidden] { display: none; }
+.profile-edit button { padding: 4px 10px; font-size: 13px; }
+.profile-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.profile-table th, .profile-table td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--border); }
+.profile-table th:first-child { text-align: left; font-weight: 400; }
+.profile-table thead th { font-size: 12px; font-weight: 600; color: var(--muted); }
+.profile-table tr.total th, .profile-table tr.total td { font-weight: 600; }
+.profile-note { margin: 6px 0 0; font-size: 12px; }
+.profile-dialog h3 { margin: 14px 0 6px; font-size: 14px; }
+.profile-dialog h3[hidden] { display: none; }
+.profile-dialog .games-list { max-height: 30vh; margin-bottom: 12px; }
+.profile-dialog .games-list:empty { display: none; }
+.profile-dialog .net-label { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.profile-dialog .buttons { margin-top: 10px; }
+.game-actions a.btn { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--btn); color: var(--text); font-size: 13px; text-decoration: none; }
+.game-actions a.btn:hover { background: var(--btn-hover); }
+.badge.o-win { background: var(--accent); color: #fff; margin-left: 0; }
+.badge.o-loss { background: #b33a3a; color: #fff; margin-left: 0; }
+.badge.o-draw { margin-left: 0; }

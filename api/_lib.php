@@ -57,7 +57,8 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
+const USERNAME_RE = '/^[A-Za-z0-9_-]{3,24}$/';
 
 function migrate(PDO $pdo): void
 {
@@ -106,6 +107,15 @@ function migrate(PDO $pdo): void
         ALTER TABLE users ADD COLUMN api_key_hash TEXT;
         CREATE UNIQUE INDEX IF NOT EXISTS users_api_key ON users(api_key_hash);
         PRAGMA user_version = 3;
+        SQL);
+    // Profile picture (small, resized by the browser); avatar_v counts changes, 0 = none. Saved games remember the accounts that played.
+    if ($version < 4) $pdo->exec(<<<SQL
+        ALTER TABLE users ADD COLUMN avatar BLOB;
+        ALTER TABLE users ADD COLUMN avatar_type TEXT;
+        ALTER TABLE users ADD COLUMN avatar_v INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE games ADD COLUMN white_user TEXT NOT NULL DEFAULT '';
+        ALTER TABLE games ADD COLUMN black_user TEXT NOT NULL DEFAULT '';
+        PRAGMA user_version = 4;
         SQL);
     $pdo->exec('COMMIT');
 }

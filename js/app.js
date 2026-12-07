@@ -16,6 +16,9 @@ import { premoveDests, applyPremoves } from './premove.js';
 import { engineModeSelect, modeOf } from './engine-mode.js';
 import { confirmDialog, alertDialog } from './dialog.js';
 import { enhanceSelect } from './preview-select.js';
+import { initProfile } from './profile.js';
+import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
+import { esc, USERNAME_RE } from './util.js';
 
 hydrateIcons();
 
@@ -156,15 +159,40 @@ let savedSig = null;
 let saveChain = Promise.resolve();
 const idsByToken = new Map();
 
-function playerNames() {
-  if (remote) {
-    const n = (c) => remote.server?.players?.[c === 'w' ? 'white' : 'black']?.name || COLOR_NAME[c];
-    return { white: n('w'), black: n('b') };
+/** Both players of the game on screen as { w, b }, each { name, user, kind }: user = account username, kind = 'engine' | 'bot' | null. */
+function players() {
+  const r = state.replay?.rec;
+  if (r) {
+    const p = (name, user) => ({ name: name || '?', user: user || null, kind: kindOfName(name) });
+    return { w: p(r.white, r.whiteUser), b: p(r.black, r.blackUser) };
   }
-  const me = api.user?.username || 'Player';
-  if (state.settings.mode !== 'bot') return { white: me, black: me };
-  const bot = `Stockfish (level ${state.settings.level})`;
-  return state.humanColor === 'w' ? { white: me, black: bot } : { white: bot, black: me };
+  if (remote) {
+    const p = (c) => {
+      const s = remote.server?.players?.[c === 'w' ? 'white' : 'black'] || {};
+      const engine = !!s.engine || !!s.browser_engine || netEngineSide() === c;
+      return { name: s.name || COLOR_NAME[c], user: s.user || null, kind: engine ? 'engine' : s.user ? null : kindOfName(s.name) };
+    };
+    return { w: p('w'), b: p('b') };
+  }
+  const me = { name: api.user?.username || 'Player', user: api.user?.username || null, kind: null };
+  if (state.settings.mode !== 'bot') return { w: me, b: me };
+  const bot = { name: `Stockfish (level ${state.settings.level})`, user: null, kind: 'engine' };
+  return state.humanColor === 'w' ? { w: me, b: bot } : { w: bot, b: me };
+}
+
+/** Names and accounts of the live game's players, as saved-game fields. */
+function playerNames() {
+  const { w, b } = players();
+  return { white: w.name, black: b.name, whiteUser: w.user || '', blackUser: b.user || '' };
+}
+
+/** Set an element's HTML only when it changed (re-creating avatar pictures makes them flicker). */
+const shownHtml = new WeakMap();
+function setHtml(sel, html) {
+  const el = $(sel)[0];
+  if (!el || shownHtml.get(el) === html) return;
+  shownHtml.set(el, html);
+  el.innerHTML = html;
 }
 
 function liveRecord() {
@@ -671,6 +699,8 @@ const GAME_OVER = {
 function showGameOver({ kind, reason }) {
   const [ico, title] = GAME_OVER[kind];
   $('#go-title').html(`${icon(ico)}${title}`);
+  const { w, b } = players();
+  $('#go-players').html(`${playerHtml(w, 'lg')}<span class="muted">vs</span>${playerHtml(b, 'lg')}`);
   $('#go-reason').text(reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : '');
   const dlg = $('#gameover-modal').toggleClass('lost', kind === 'lost')[0];
   $('#go-takeback').prop('hidden', !canReopen());
@@ -741,14 +771,13 @@ function renderCaptured(pieces) {
     const d = c === 'w' ? material : -material;
     return d > 0 ? `<span class="lead">+${d}</span>` : '';
   };
-  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  const who = players();
   const name = (c) => {
-    const r = state.replay?.rec;
-    const n = r ? (c === 'w' ? r.white : r.black) : playerNames()[c === 'w' ? 'white' : 'black'];
-    return n ? `<span class="player">${esc(n)}</span>` : '';
+    const p = who[c];
+    return `${avatarHtml(p, 'lg')}<span class="player"${p.user ? ` data-user="${esc(p.user)}"` : ''}>${esc(p.name)}</span>`;
   };
-  $('#captured-top').html(name(top) + html(bottom) + lead(top));
-  $('#captured-bottom').html(name(bottom) + html(top) + lead(bottom));
+  setHtml('#captured-top', name(top) + html(bottom) + lead(top));
+  setHtml('#captured-bottom', name(bottom) + html(top) + lead(bottom));
 }
 
 function update() {
@@ -775,7 +804,8 @@ function update() {
   $('#replay-bar').prop('hidden', !replay);
   if (replay) {
     const r = state.replay.rec;
-    $('#replay-title').text(`${r.white || '?'} vs ${r.black || '?'}${r.title ? ` — ${r.title}` : ''}`);
+    const who = players();
+    setHtml('#replay-title', `${playerHtml(who.w)} <span class="muted">vs</span> ${playerHtml(who.b)}${r.title ? ` — ${esc(r.title)}` : ''}`);
     const sp = String(s.autoplaySpeed);
     if (!$(`#autoplay-speed option[value="${sp}"]`).length) $('#autoplay-speed').append(`<option value="${sp}">${sp} s</option>`);
     $('#autoplay-speed').val(sp);
@@ -977,6 +1007,10 @@ const account = initAccount({
     if (state.replay) state.replay.live.gameId = null;
     savedSig = mapped ? saveSig() : null;
     update();
+    if (remote) {
+      remote.claiming = false;
+      maybeClaim();
+    }
   },
   beforeLogout: () => flushSave(),
   onLogout() {
@@ -985,6 +1019,14 @@ const account = initAccount({
     savedSig = null;
     if (state.replay) exitReplay(false);
     update();
+  },
+});
+
+const profile = initProfile({
+  onAvatarChange() {
+    account.render();
+    update();
+    if (remote) renderNet();
   },
 });
 
@@ -1201,6 +1243,8 @@ async function startFromDialog() {
       analysis: allowAnalysis,
       [mine]: { name: myName() },
       [theirs]: { name: theirName },
+      me: mine, // logged in: this side is tied to the account (profile stats)
+      client_engine_side: opp === 'stockfish' ? theirs : undefined,
     });
     const other = g[`${theirs}_token`];
     netStore.set(g.game_id, {
@@ -1391,7 +1435,6 @@ window.addEventListener('pagehide', () => flushSave());
 // ---- Bot API game (server is the referee) ---------------------------------------
 const REASON_TEXT = { threefold: 'threefold repetition', fifty_move: '50-move rule', insufficient_material: 'insufficient material', agreement: 'by agreement' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const escHtml = (t) => String(t).replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 /** Remaining move time as 42s, 3:05 or 23:59:59. */
 function fmtLeft(ms) {
@@ -1454,6 +1497,7 @@ function renderNet() {
   renderClocks();
   if (!remote) return;
   const s = remote.server;
+  const who = players();
   const rows = ['white', 'black'].map((side) => {
     const c = side[0];
     const p = s?.players?.[side] || {};
@@ -1464,11 +1508,11 @@ function renderNet() {
     const tags = [COLOR_NAME[c], you && 'you', (p.engine || engineHere) && 'engine', live && !on && 'not connected'].filter(Boolean).join(' · ');
     const cls = s?.status === 'ongoing' && s.turn === side ? 'to-move' : '';
     return `<li class="${cls}"><span class="dot${on ? ' on' : ''}" title="${on ? 'Connected' : 'Not connected'}"></span>`
-      + `<span class="name">${escHtml(p.name || COLOR_NAME[c])}</span><span class="tag">${tags}</span>`
+      + `${avatarHtml(who[c], 'sm')}<span class="name"${who[c].user ? ` data-user="${esc(who[c].user)}"` : ''}>${esc(who[c].name)}</span><span class="tag">${tags}</span>`
       + (you && live ? `<button type="button" class="link rename" title="Change your name" aria-label="Change your name">${icon('pencil')}</button>` : '')
       + '</li>';
   });
-  $('#net-players').html(rows.join(''));
+  setHtml('#net-players', rows.join(''));
   if (s) {
     const time = s.clock ? `${tcLabel(s.clock)} clock` : `${fmtLeft(s.move_time_ms)} per move`;
     $('#net-rules').text(`${time} · premoves ${s.premoves === false ? 'off' : 'allowed'} · eval bar ${s.eval_bar ? 'allowed' : 'off'}${remote.analysis || s.analysis ? ' · analysis allowed' : ''}${s.source ? ` · started from ${s.source}` : ''}`);
@@ -1647,8 +1691,7 @@ function maybeSaveNet() {
     mode: 'net',
     humanColor: remote.side,
     botLevel: remote.engineLevel ?? s.players?.[s.players?.white?.engine ? 'white' : 'black']?.engine?.level ?? null,
-    white: names.white,
-    black: names.black,
+    ...names,
     title: `Online game ${remote.id}${s.clock ? ` · ${tcLabel(s.clock)}` : ''}`,
     assisted: state.assisted,
   };
@@ -1756,7 +1799,17 @@ function applyServer(s) {
   netEngineTurn();
   netEngineAnswer();
   maybeSaveNet();
+  maybeClaim();
   runPremove();
+}
+
+/** Logged in and playing: tie this side to the account once, so the game counts in the profile and shows the picture. */
+function maybeClaim() {
+  const s = remote?.server;
+  if (!s || !api.user || !remote.side || !remote.token || remote.claiming || s.status !== 'ongoing') return;
+  if (s.players?.[remote.side === 'w' ? 'white' : 'black']?.user) return;
+  remote.claiming = true; // one try per page load: the server may not know the session (no web app behind it)
+  botApi.claim(remote.id, remote.token).then((next) => !remote.busy && applyServer(next), () => {});
 }
 
 async function remoteMove(move, animate, skipConfirm = false) {
@@ -1975,7 +2028,13 @@ api.init().then((user) => {
   storeReady = true;
   update();
   maybeBotMove();
-  if (remote) maybeSaveNet();
+  if (remote) {
+    maybeSaveNet();
+    maybeClaim();
+  }
+  // ?player=<username>: a shareable link to a profile.
+  const player = new URLSearchParams(location.search).get('player');
+  if (player && USERNAME_RE.test(player) && api.available) profile.open(player);
 }).finally(() => {
   if (!remote) hideLoader(); // account settings (board theme etc.) applied first
 });

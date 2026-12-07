@@ -4,8 +4,10 @@ import { store } from './store.js';
 import { recordToPgn, parseImport, exportJson, download, today } from './pgn.js';
 import { icon } from './icons.js';
 import { confirmDialog } from './dialog.js';
+import { playerHtml, kindOfName } from './avatar.js';
+import { esc } from './util.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const side = (name, user) => playerHtml({ name: name || '?', user: user || null, kind: kindOfName(name) });
 const RESULT_TEXT = { '1-0': '1–0', '0-1': '0–1', '1/2-1/2': '½–½', '*': 'in progress' };
 
 /**
@@ -36,7 +38,7 @@ export function initLibrary({ onReplay, onDeleted, currentId, beforeOpen }) {
           const sub = [g.title, g.termination, `${n} move${n === 1 ? '' : 's'}`].filter(Boolean).map(esc).join(' · ');
           return `<div class="game-row${g.id === cur ? ' current' : ''}" data-i="${i}">
             <div class="game-info">
-              <div class="game-players">${esc(g.white || '?')} <span class="muted">vs</span> ${esc(g.black || '?')}
+              <div class="game-players">${side(g.white, g.whiteUser)} <span class="muted">vs</span> ${side(g.black, g.blackUser)}
                 <span class="badge r${esc(g.result).replace(/[^0-9a-z]/gi, '')}">${RESULT_TEXT[g.result] || esc(g.result)}</span>
                 ${g.assisted ? '<span class="badge" title="Stockfish analysis was used">hints</span>' : ''}
                 ${g.id === cur ? '<span class="badge">current</span>' : ''}</div>

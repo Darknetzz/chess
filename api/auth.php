@@ -17,7 +17,7 @@ function me(?int $uid): array
 {
     $out = ['user' => null, 'registration' => registration_open()];
     if ($uid === null) return $out;
-    $st = db()->prepare('SELECT username, settings, api_key_hash IS NOT NULL AS has_key FROM users WHERE id = ?');
+    $st = db()->prepare('SELECT username, settings, api_key_hash IS NOT NULL AS has_key, avatar IS NOT NULL AS has_avatar, avatar_v FROM users WHERE id = ?');
     $st->execute([$uid]);
     $row = $st->fetch();
     if (!$row) {
@@ -25,7 +25,8 @@ function me(?int $uid): array
         session_destroy();
         return $out;
     }
-    $out['user'] = ['username' => $row['username'], 'settings' => json_decode($row['settings'], true) ?: new stdClass(), 'apiKey' => (bool)$row['has_key']];
+    $out['user'] = ['username' => $row['username'], 'settings' => json_decode($row['settings'], true) ?: new stdClass(), 'apiKey' => (bool)$row['has_key'],
+        'avatar' => $row['has_avatar'] ? (int)$row['avatar_v'] : 0];
     return $out;
 }
 
@@ -54,7 +55,7 @@ switch ($action) {
         if (!registration_open()) fail(403, 'Registration is closed');
         $username = str_field($in, 'username', 24);
         $password = $in['password'] ?? '';
-        if (!preg_match('/^[A-Za-z0-9_-]{3,24}$/', $username)) fail(400, 'Username: 3–24 letters, digits, _ or -');
+        if (!preg_match(USERNAME_RE, $username)) fail(400, 'Username: 3–24 letters, digits, _ or -');
         if (!is_string($password) || strlen($password) < 8 || strlen($password) > 1024) fail(400, 'Password must be at least 8 characters');
         $st = db()->prepare('INSERT INTO users (username, pass_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(username) DO NOTHING');
         $st->execute([$username, hash_password($password), time()]);

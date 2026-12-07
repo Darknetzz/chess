@@ -2,6 +2,8 @@
 /* global $ */
 import { api } from './api.js';
 import { confirmDialog } from './dialog.js';
+import { avatarHtml, noteAvatar } from './avatar.js';
+import { icon } from './icons.js';
 
 /**
  * @param {object} opts
@@ -15,7 +17,12 @@ export function initAccount({ onLogin, beforeLogout, onLogout }) {
 
   function render() {
     $('#account').prop('hidden', !api.available);
-    $('#account-name').text(api.user ? api.user.username : 'Guest');
+    const user = api.user?.username;
+    if (user) noteAvatar(user, api.user.avatar);
+    $('#account-avatar').html(user ? avatarHtml({ name: user, user }, 'sm') : icon('user'));
+    const $name = $('#account-name').text(user || 'Guest').attr('title', user ? 'Your profile' : null);
+    if (user) $name.attr('data-user', user);
+    else $name.removeAttr('data-user');
     $('#login-btn').prop('hidden', !api.available || !!api.user);
     $('#logout-btn').prop('hidden', !api.user);
     $('#apikey-btn').prop('hidden', !api.user);

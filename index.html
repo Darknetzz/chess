@@ -43,7 +43,7 @@
       <div class="titlebar">
         <h1>Chess</h1>
         <div class="account" id="account">
-          <i data-icon="user"></i><span id="account-name" class="account-name"></span>
+          <span id="account-avatar" class="account-avatar"></span><span id="account-name" class="account-name"></span>
           <button type="button" id="login-btn" class="link" hidden><i data-icon="log-in"></i><span class="lbl">Log in</span></button>
           <button type="button" id="apikey-btn" class="link" title="API key (lets the chess MCP read My games)" hidden><i data-icon="key-round"></i></button>
           <button type="button" id="logout-btn" class="link" hidden><i data-icon="log-out"></i><span class="lbl">Log out</span></button>
@@ -240,6 +240,7 @@
 
   <dialog id="gameover-modal" class="fairplay">
     <h2 id="go-title"></h2>
+    <div id="go-players" class="go-players"></div>
     <p id="go-reason"></p>
     <div class="buttons">
       <button type="button" id="go-takeback" hidden><i data-icon="undo-2"></i><span class="lbl">Takeback</span></button>
@@ -311,6 +312,30 @@
       <button type="button" id="apikey-create"><i data-icon="key-round"></i><span class="lbl">Create key</span></button>
       <button type="button" id="apikey-revoke"><i data-icon="x"></i><span class="lbl">Revoke</span></button>
       <button type="button" id="apikey-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
+    </div>
+  </dialog>
+
+  <dialog id="profile-modal" class="profile-dialog">
+    <div class="profile-head">
+      <span id="profile-avatar"></span>
+      <div>
+        <h2 id="profile-name"></h2>
+        <p id="profile-since" class="muted"></p>
+        <div class="profile-edit" id="profile-edit" hidden>
+          <button type="button" id="profile-upload"><i data-icon="upload"></i><span class="lbl">Upload picture</span></button>
+          <button type="button" id="profile-remove"><i data-icon="trash-2"></i><span class="lbl">Remove</span></button>
+          <input type="file" id="profile-file" accept="image/*" hidden>
+        </div>
+      </div>
+    </div>
+    <p id="profile-msg" class="modal-error"></p>
+    <div id="profile-stats"></div>
+    <h3 id="profile-recent-title" hidden>Latest games</h3>
+    <div class="games-list" id="profile-recent"></div>
+    <span class="net-label">Link to this profile</span>
+    <div class="copy-row"><input id="profile-link" readonly><button type="button" data-copy="#profile-link" title="Copy"><i data-icon="copy"></i></button></div>
+    <div class="buttons one">
+      <button type="button" id="profile-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
     </div>
   </dialog>
 
