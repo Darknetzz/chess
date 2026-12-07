@@ -370,6 +370,17 @@
         </div>
       </div>
     </div>
+    <div class="profile-crop" id="profile-crop" hidden>
+      <canvas id="crop-canvas" width="480" height="480" tabindex="0" aria-label="Picture cut-out: drag or use the arrow keys to move it"></canvas>
+      <div>
+        <p class="muted">Drag the picture to choose the part to show. Zoom with the slider or the mouse wheel.</p>
+        <label>Zoom <input type="range" id="crop-zoom" min="1" max="4" step="0.01" value="1"></label>
+        <div class="profile-edit">
+          <button type="button" id="crop-save"><i data-icon="check"></i><span class="lbl">Save picture</span></button>
+          <button type="button" id="crop-cancel"><i data-icon="x"></i><span class="lbl">Cancel</span></button>
+        </div>
+      </div>
+    </div>
     <p id="profile-msg" class="modal-error"></p>
     <div id="profile-stats"></div>
     <h3 id="profile-recent-title" hidden>Latest games</h3>

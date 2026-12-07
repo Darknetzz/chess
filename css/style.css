@@ -642,6 +642,15 @@ span[data-user]:not(.avatar):hover { text-decoration: underline; }
 .go-players { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; margin: 0 0 10px; font-weight: 600; }
 dialog.profile-dialog { width: min(560px, 94vw); }
 .profile-head { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
+.profile-head[hidden], .profile-crop[hidden] { display: none; }
+.profile-crop { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 10px; }
+.profile-crop > div { flex: 1; min-width: 180px; }
+.profile-crop p { margin: 0 0 8px; font-size: 13px; }
+.profile-crop label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.profile-crop input[type="range"] { flex: 1; }
+#crop-canvas { width: 200px; height: 200px; border-radius: 50%; cursor: grab; touch-action: none; outline: 2px solid var(--border); }
+#crop-canvas:active { cursor: grabbing; }
+#crop-canvas:focus-visible { outline-color: var(--accent); }
 .profile-head h2 { margin: 0 0 2px; overflow-wrap: anywhere; }
 .profile-head p { margin: 0; font-size: 13px; }
 .profile-edit { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

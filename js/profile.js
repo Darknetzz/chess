@@ -24,17 +24,29 @@ export const profileLink = (user) => {
   return u.href;
 };
 
-/** Centre-crop a picture file to a small square and return it base64-encoded (WebP, or JPEG where WebP can't be written). */
-async function toAvatar(file) {
-  const bmp = await createImageBitmap(file);
-  const side = Math.min(bmp.width, bmp.height);
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = PX;
+const ZOOM_MAX = 4;
+
+/** Square cut-out of a picture: { x, y, side } in picture pixels for a centre (cx, cy) and zoom (1 = as much as fits), kept inside the picture. */
+function cutout(bmp, crop) {
+  const side = Math.min(bmp.width, bmp.height) / crop.zoom;
+  const clamp = (v, max) => Math.max(0, Math.min(max - side, v - side / 2));
+  return { x: clamp(crop.cx, bmp.width), y: clamp(crop.cy, bmp.height), side };
+}
+
+function paint(canvas, bmp, crop) {
+  const { x, y, side } = cutout(bmp, crop);
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff'; // behind transparent pictures (JPEG has no alpha)
-  ctx.fillRect(0, 0, PX, PX);
-  ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, PX, PX);
-  bmp.close?.();
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, x, y, side, side, 0, 0, canvas.width, canvas.height);
+}
+
+/** The chosen cut-out as a small square picture, base64-encoded (WebP, or JPEG where WebP can't be written). */
+async function toAvatar(bmp, crop) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = PX;
+  paint(canvas, bmp, crop);
   const encode = (type, q) => new Promise((resolve) => canvas.toBlob(resolve, type, q));
   let blob = null;
   for (const [type, q] of [['image/webp', 0.85], ['image/jpeg', 0.85], ['image/jpeg', 0.6], ['image/jpeg', 0.4]]) {
@@ -101,6 +113,7 @@ export function initProfile({ onAvatarChange }) {
   async function open(user) {
     if (!USERNAME_RE.test(user || '')) return;
     shown = user;
+    endCrop();
     msg('');
     renderHead({ username: user, createdAt: 0, avatar: 0 });
     $('#profile-stats').html('<p class="muted">Loading…</p>');
@@ -139,25 +152,102 @@ export function initProfile({ onAvatarChange }) {
     }
   }
 
+  // Picking a picture opens the cut-out editor: drag to move, zoom, then save.
+  const view = $('#crop-canvas')[0];
+  let pic = null; // { bmp, crop: { cx, cy, zoom } } while editing
+
+  function endCrop() {
+    pic?.bmp.close?.();
+    pic = null;
+    $('#profile-crop').prop('hidden', true);
+    $('.profile-head').prop('hidden', false);
+  }
+  function redraw() {
+    // Keep the centre where the clamped cut-out really is, so dragging back from an edge answers at once.
+    const { x, y, side } = cutout(pic.bmp, pic.crop);
+    Object.assign(pic.crop, { cx: x + side / 2, cy: y + side / 2 });
+    paint(view, pic.bmp, pic.crop);
+  }
+  /** Move the cut-out by a distance in on-screen pixels of the editor. */
+  function pan(dx, dy) {
+    const k = cutout(pic.bmp, pic.crop).side / view.clientWidth;
+    pic.crop.cx -= dx * k;
+    pic.crop.cy -= dy * k;
+    redraw();
+  }
+  function zoomTo(z) {
+    pic.crop.zoom = Math.max(1, Math.min(ZOOM_MAX, z));
+    $('#crop-zoom').val(pic.crop.zoom);
+    redraw();
+  }
+
   $('#profile-upload').on('click', () => $('#profile-file').trigger('click'));
-  $('#profile-file').on('change', (e) => {
+  $('#profile-file').on('change', async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file || !mine()) return;
     if (!file.type.startsWith('image/') || file.size > 20_000_000) return msg('Choose a picture file (up to 20 MB).');
+    let bmp;
+    try {
+      bmp = await createImageBitmap(file);
+    } catch (err) {
+      return msg(`That picture could not be read (${err.message || err}).`);
+    }
+    endCrop();
+    drag = null;
+    msg('');
+    pic = { bmp, crop: { cx: bmp.width / 2, cy: bmp.height / 2, zoom: 1 } };
+    $('.profile-head').prop('hidden', true);
+    $('#profile-crop').prop('hidden', false);
+    zoomTo(1);
+    view.focus();
+  });
+
+  // Dragging follows the pointer anywhere in the window, also once it has left the circle.
+  let drag = null;
+  $(view).on('pointerdown', (e) => {
+    if (!pic) return;
+    drag = { x: e.clientX, y: e.clientY };
+    e.preventDefault();
+    view.focus();
+  });
+  $(window).on('pointermove', (e) => {
+    if (!pic || !drag) return;
+    pan(e.clientX - drag.x, e.clientY - drag.y);
+    drag = { x: e.clientX, y: e.clientY };
+  }).on('pointerup pointercancel', () => (drag = null));
+  $(view).on('keydown', (e) => {
+    const step = { ArrowLeft: [10, 0], ArrowRight: [-10, 0], ArrowUp: [0, 10], ArrowDown: [0, -10] }[e.key];
+    if (!pic) return;
+    if (step) pan(...step);
+    else if (e.key === '+' || e.key === '=') zoomTo(pic.crop.zoom + 0.1);
+    else if (e.key === '-') zoomTo(pic.crop.zoom - 0.1);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  view.addEventListener('wheel', (e) => {
+    if (!pic) return;
+    e.preventDefault();
+    zoomTo(pic.crop.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+  }, { passive: false });
+  $('#crop-zoom').on('input', (e) => pic && zoomTo(Number(e.target.value)));
+  $('#crop-cancel').on('click', endCrop);
+  $('#crop-save').on('click', () => {
+    if (!pic) return;
+    const { bmp, crop } = pic;
     change(async () => {
-      let data;
-      try {
-        data = await toAvatar(file);
-      } catch (err) {
-        throw new Error(`That picture could not be read (${err.message || err}).`);
-      }
-      return api.setAvatar(data);
+      const p = await api.setAvatar(await toAvatar(bmp, crop));
+      endCrop();
+      return p;
     }, 'Uploading…');
   });
   $('#profile-remove').on('click', () => change(() => api.removeAvatar(), 'Removing…'));
   $('#profile-close').on('click', () => $modal[0].close());
-  $modal.on('close', () => (shown = null));
+  $modal.on('close', () => {
+    shown = null;
+    endCrop();
+  });
 
   // Any avatar or name of an account opens its profile.
   $(document).on('click', '[data-user]', (e) => {
