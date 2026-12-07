@@ -2,6 +2,10 @@
 
 Releases are `vX.Y.Z` tags (see `AGENTS.md`). Every push to `dev` also publishes `edge` and `build-N` images.
 
+## [v1.1.3] - 2026-12-07
+
+- Offer draw in local Stockfish games (free undo/redo): Stockfish accepts when it rates its side at +0.5 or worse, like in online games
+
 ## [v1.1.2] - 2026-12-07
 
 - New game dialog: New / Import / Join tabs instead of collapsible sections; an import uses the same game options, and the Start button joins on the Join tab
