@@ -252,6 +252,12 @@ label.inline select { width: auto; }
 .group { display: flex; flex-direction: column; gap: 8px; }
 .group label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .group label[hidden] { display: none; }
+.group[hidden] { display: none; }
+
+/* New-game dialog tabs */
+.ng-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.ng-tabs button { border-color: transparent; background: none; color: var(--muted); }
+.ng-tabs button[aria-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--btn)); color: var(--text); }
 
 /* Selectable tiles (radio group) */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }

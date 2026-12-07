@@ -1039,6 +1039,7 @@ function askNewGame() {
   ngEngine.set(modeOf(state.settings.allowAnalysis, state.settings.evalBar));
   $('#ng-undo').prop('checked', state.settings.freeUndo);
   $('#ng-name').val(myName());
+  setNgTab('new');
   syncNewGameForm();
   $('#newgame-modal')[0].showModal();
 }
@@ -1097,7 +1098,8 @@ $('#ng-import-input').on('change', async (e) => {
 /** Start the chosen game: online ones are created on the server, then the page opens them by URL. */
 async function startFromDialog() {
   const opp = ngOpponent();
-  const importText = String($('#ng-import').val()).trim();
+  const importText = ngTab === 'import' ? String($('#ng-import').val()).trim() : '';
+  if (ngTab === 'import' && !importText) return $('#ng-error').text('Paste a PGN or FEN, or choose a file.');
   let start = null;
   if (importText) {
     try {
@@ -1185,14 +1187,14 @@ async function joinFromDialog() {
   }
   if (!token && id) return location.assign(gameLink(id));
   if (!/^[\w-]{8,200}$/.test(token || '')) return $('#ng-error').text('That does not look like a game token.');
-  $('#ng-join-go').prop('disabled', true);
+  $('#ng-start').prop('disabled', true);
   $('#ng-error').text('Looking up the game…');
   try {
     const s = await botApi.byToken(token);
     if (id && id !== s.game_id) throw new Error('The token belongs to a different game');
     id = s.game_id;
   } catch (err) {
-    $('#ng-join-go').prop('disabled', false);
+    $('#ng-start').prop('disabled', false);
     return $('#ng-error').text(err.status === 404 ? 'No game found for this token.' : `Could not join: ${err.message}`);
   }
   const prev = netStore.get(id);
@@ -1202,11 +1204,20 @@ async function joinFromDialog() {
   if (location.search === `?game=${id}` && !location.hash) location.reload();
   else location.assign(target);
 }
-$('#ng-join-go').on('click', joinFromDialog);
-$('#ng-join').on('keydown', (e) => {
-  if (e.key !== 'Enter') return;
-  e.preventDefault();
-  joinFromDialog();
+
+/** New-game dialog tab: 'new', 'import' (new game from PGN/FEN, same options) or 'join'. */
+let ngTab = 'new';
+function setNgTab(tab) {
+  ngTab = tab;
+  $('#newgame-form [role="tab"]').each((_, b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  $('#newgame-form .ng-pane').each((_, p) => { p.hidden = !p.dataset.pane.split(' ').includes(tab); });
+  $('#ng-start .lbl').text(tab === 'join' ? 'Join' : 'Start');
+  $('#newgame-form')[0].noValidate = tab === 'join'; // hidden option fields (custom clock) must not block joining
+  $('#ng-error').text('');
+}
+$('#newgame-form [role="tab"]').on('click', (e) => {
+  setNgTab(e.currentTarget.dataset.tab);
+  $(`#newgame-form .ng-pane[data-pane="${ngTab}"] :input:visible`).first().trigger('focus');
 });
 
 $('#ng-opponent, #ng-tc, #ng-undo').on('change', syncNewGameForm);
@@ -1217,7 +1228,8 @@ $('#ng-level').on('input', (e) => $('#ng-level-out').text(e.target.value));
 $('#ng-cancel').on('click', () => $('#newgame-modal')[0].close());
 $('#newgame-form').on('submit', (e) => {
   e.preventDefault();
-  startFromDialog();
+  if (ngTab === 'join') joinFromDialog();
+  else startFromDialog();
 });
 $(document).on('click', '[data-copy]', async (e) => {
   const input = $(e.currentTarget.dataset.copy)[0];

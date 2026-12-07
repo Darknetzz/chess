@@ -146,7 +146,24 @@
   <dialog id="newgame-modal">
     <form id="newgame-form">
       <h2><i data-icon="square-plus"></i>New game</h2>
-      <div class="group">
+      <div class="ng-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="new" aria-selected="true"><i data-icon="square-plus"></i><span class="lbl">New</span></button>
+        <button type="button" role="tab" data-tab="import" aria-selected="false"><i data-icon="file-up"></i><span class="lbl">Import</span></button>
+        <button type="button" role="tab" data-tab="join" aria-selected="false"><i data-icon="key-round"></i><span class="lbl">Join</span></button>
+      </div>
+      <div class="group ng-pane" data-pane="import" hidden>
+        <label><span class="ttl"><i data-icon="file-up"></i>Exported game or position</span>
+          <textarea id="ng-import" rows="5" spellcheck="false" placeholder="Paste a PGN or FEN. Play continues from its last position with the options below."></textarea>
+        </label>
+        <div class="buttons"><button type="button" id="ng-import-file"><i data-icon="folder-open"></i><span class="lbl">Choose file…</span></button></div>
+        <input type="file" id="ng-import-input" accept=".pgn,.fen,.txt,text/plain" hidden>
+      </div>
+      <div class="group ng-pane" data-pane="join" hidden>
+        <label><span class="ttl"><i data-icon="key-round"></i>Player token or game link</span>
+          <input id="ng-join" spellcheck="false" autocomplete="off" placeholder="Paste a player token or game link">
+        </label>
+      </div>
+      <div class="group ng-pane" data-pane="new import">
         <fieldset id="ng-opponent" class="tiles">
           <legend><i data-icon="swords"></i>Opponent</legend>
           <label class="tile"><input type="radio" name="opponent" value="human" checked><i data-icon="users"></i><b>Human</b><small>Send an invite link</small></label>
@@ -204,17 +221,6 @@
           </select>
         </label>
       </div>
-      <details class="group" id="ng-import-box">
-        <summary><i data-icon="file-up"></i>Start from an exported game or position (optional)</summary>
-        <textarea id="ng-import" rows="5" spellcheck="false" placeholder="Paste a PGN or FEN. Play continues from its last position; set the opponent and options above first."></textarea>
-        <div class="buttons"><button type="button" id="ng-import-file"><i data-icon="folder-open"></i><span class="lbl">Choose file…</span></button></div>
-        <input type="file" id="ng-import-input" accept=".pgn,.fen,.txt,text/plain" hidden>
-      </details>
-      <details class="group" id="ng-join-box">
-        <summary><i data-icon="key-round"></i>Join a game with a token or link</summary>
-        <input id="ng-join" spellcheck="false" autocomplete="off" placeholder="Paste a player token or game link">
-        <div class="buttons"><button type="button" id="ng-join-go"><i data-icon="log-in"></i><span class="lbl">Join</span></button></div>
-      </details>
       <p id="ng-error" class="modal-error"></p>
       <div class="buttons">
         <button type="submit" id="ng-start"><i data-icon="circle-play"></i><span class="lbl">Start</span></button>
