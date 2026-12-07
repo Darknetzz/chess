@@ -17,6 +17,7 @@ import { engineModeSelect, modeOf } from './engine-mode.js';
 import { confirmDialog, alertDialog } from './dialog.js';
 import { enhanceSelect } from './preview-select.js';
 import { initProfile } from './profile.js';
+import { initMenu } from './menu.js';
 import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
 import { esc, USERNAME_RE } from './util.js';
 
@@ -1011,6 +1012,7 @@ const account = initAccount({
       remote.claiming = false;
       maybeClaim();
     }
+    if (menu.isOpen()) menu.refresh();
   },
   beforeLogout: () => flushSave(),
   onLogout() {
@@ -1019,6 +1021,7 @@ const account = initAccount({
     savedSig = null;
     if (state.replay) exitReplay(false);
     update();
+    if (menu.isOpen()) menu.refresh();
   },
 });
 
@@ -1031,7 +1034,10 @@ const profile = initProfile({
 });
 
 const library = initLibrary({
-  onReplay: enterReplay,
+  onReplay(rec) {
+    menu.close();
+    enterReplay(rec);
+  },
   onDeleted(id) {
     if (id === state.gameId) {
       state.gameId = null;
@@ -1043,6 +1049,16 @@ const library = initLibrary({
   currentId: () => (state.replay ? state.replay.live.gameId : state.gameId),
   beforeOpen: () => flushSave(),
 });
+
+// ---- Main menu ----------------------------------------------------------------
+const menu = initMenu({
+  canContinue: () => !!remote || state.history.length > 0,
+  onNewGame: () => askNewGame(),
+  onLibrary: () => library.open(),
+  onSettings: () => settingsUi.open(),
+  onLogin: () => $('#login-btn').trigger('click'),
+});
+$('#menu-btn').on('click', () => menu.open());
 
 // ---- Import / export modal (current game) ----------------------------------------
 function currentPgn() {
@@ -1410,6 +1426,12 @@ $(document).on('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if ($(e.target).is('input, textarea, select') || $('dialog[open]').length) return;
   const k = e.key.toLowerCase();
+  if (k === 'm') {
+    if (menu.isOpen()) menu.close();
+    else menu.open();
+    return e.preventDefault();
+  }
+  if (menu.isOpen()) return;
   if (k === 'f') flip();
   else if (k === 'c') cycleCoords();
   else if (k === 'a') toggleAnalysis();
@@ -2035,9 +2057,12 @@ api.init().then((user) => {
   // ?player=<username>: a shareable link to a profile.
   const player = new URLSearchParams(location.search).get('player');
   if (player && USERNAME_RE.test(player) && api.available) profile.open(player);
+  if (menu.isOpen()) menu.refresh(); // now with the account
 }).finally(() => {
   if (!remote) hideLoader(); // account settings (board theme etc.) applied first
 });
+// The main menu greets a plain visit; game, profile and local-game links go straight to the board.
+if (!remote && !location.hash && !new URLSearchParams(location.search).has('player')) menu.open();
 if (remote) remoteStart(); // hides the loader once the game is fetched
 else if (location.hash === '#analysis' || location.hash === '#stockfish') {
   // A local game (analysis board / Stockfish with free undo) chosen while in an online game: fresh local board.

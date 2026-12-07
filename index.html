@@ -41,7 +41,7 @@
 
     <aside class="panel">
       <div class="titlebar">
-        <h1>Chess</h1>
+        <h1><button type="button" id="menu-btn" class="menu-btn" title="Main menu (M)" aria-label="Main menu"><i data-icon="house"></i></button>Chess</h1>
         <div class="account" id="account">
           <span id="account-avatar" class="account-avatar"></span><span id="account-name" class="account-name"></span>
           <button type="button" id="login-btn" class="link" hidden><i data-icon="log-in"></i><span class="lbl">Log in</span></button>
@@ -133,6 +133,7 @@
           <li><span class="k"><kbd>C</kbd></span> Coords</li>
           <li><span class="k"><kbd>A</kbd></span> Full analysis</li>
           <li><span class="k"><kbd>E</kbd></span> Eval bar</li>
+          <li><span class="k"><kbd>M</kbd></span> Menu</li>
           <li><span class="k"><kbd>N</kbd></span> New game</li>
           <li><span class="k"><kbd>G</kbd></span> My games</li>
           <li><span class="k"><kbd>S</kbd></span> Settings</li>
@@ -142,6 +143,50 @@
       <p class="version" id="version" hidden></p>
     </aside>
   </main>
+
+  <section id="menu" class="home" hidden aria-label="Main menu">
+    <div class="home-inner">
+      <header class="home-head">
+        <img src="img/logo.svg" alt="" width="48" height="48">
+        <h1>Chess</h1>
+      </header>
+      <div class="home-grid">
+        <div class="home-col">
+          <div class="home-card" id="menu-me"></div>
+          <div class="menu-actions">
+            <button type="button" id="menu-continue" class="primary"><i data-icon="circle-play"></i><span class="lbl">Continue game</span></button>
+            <button type="button" id="menu-new"><i data-icon="square-plus"></i><span class="lbl">New game</span></button>
+            <button type="button" id="menu-games"><i data-icon="library"></i><span class="lbl">My games</span></button>
+            <button type="button" id="menu-settings"><i data-icon="settings"></i><span class="lbl">Settings</span></button>
+          </div>
+          <div class="home-card" id="menu-mine-box" hidden>
+            <h2><i data-icon="swords"></i>Your online games</h2>
+            <div class="games-list" id="menu-mine"></div>
+          </div>
+          <div class="home-card">
+            <h2><i data-icon="eye"></i>Playing now</h2>
+            <div class="games-list" id="menu-live"></div>
+          </div>
+        </div>
+        <div class="home-col">
+          <div class="home-card">
+            <h2><i data-icon="trophy"></i>Leaderboard</h2>
+            <div class="ng-tabs" id="menu-tabs" role="tablist">
+              <button type="button" role="tab" data-ladder="overall" aria-selected="true">Overall</button>
+              <button type="button" role="tab" data-ladder="players" aria-selected="false">vs players</button>
+              <button type="button" role="tab" data-ladder="stockfish" aria-selected="false">vs Stockfish</button>
+            </div>
+            <div id="menu-board" class="menu-board"></div>
+            <p class="muted profile-note">Elo ratings (start 1200, K 32) from online games played while logged in. Games with Stockfish help, against guests or bots, aborted games and games against yourself are not rated. Stockfish counts as 1000 at level 0 up to 3000 at level 20.</p>
+          </div>
+          <div class="home-card">
+            <h2><i data-icon="history"></i>Latest results</h2>
+            <div class="games-list" id="menu-recent"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <dialog id="newgame-modal">
     <form id="newgame-form">

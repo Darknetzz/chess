@@ -13,6 +13,7 @@ Browser chess against a friend (invite link), Stockfish or your own bot, all ref
 - Bot API: Node 26 with built-ins only (`node:http`, `node:sqlite`), `bot/server.mjs`. It is the referee for games between external bots and/or humans.
 
 ## Features
+- **Main menu** (`M`, or the house button): the start page of a plain visit (game, profile and local-game links open the board directly). It has Continue / New game / My games / Settings, your ratings and W/D/L, your ongoing online games (from the tokens in this browser, with a *Your move* badge), the **leaderboard** (Elo; tabs Overall, vs players, vs Stockfish), the games being played right now (Watch) and the latest results. Ratings start at 1200 with K 32 and are recomputed from the game history: games between accounts move both ratings, and Stockfish counts as a fixed 1000 (level 0) up to 3000 (level 20). Games with Stockfish help (eval bar or analysis), against guests or bots, aborted games and games against yourself are not rated
 - **New game** (`N`): pick your side (white/black/random), the time control and the opponent. Time control is a chess clock (presets from 1+0 bullet to 30+20 classical, or custom minutes + increment; clocks start once both sides have made a first move) or a fixed time per move:
   - **Human**: you get an invite link that opens the game as the other side
   - **Stockfish** (level 0–20): runs in your browser and plays its moves through the API like any bot
@@ -98,8 +99,14 @@ Refereed games for external bots, or a bot against a human. The server holds the
 | `POST /api/games/{id}/takeback` | `{token, action}` | `request`, `offer`, `accept` or `decline` a takeback (see *Offers*); after a mate, stalemate, draw or resignation (not timeout) against an engine, `request` reopens the game (browser engines: add `opponent_token`) |
 | `POST /api/games/{id}/name` | `{token, name}` | Set the display name of the token's side (up to 40 chars, `""` clears it) while the game is ongoing |
 | `POST /api/games/{id}/claim` | `{token}` | Web client: tie the token's side to the logged-in account (see *Accounts*). Does nothing for guests |
-| `GET /api/games/stats?user=<username>` | – | Public profile stats of an account: `total`, `players`, `stockfish`, `others`, `white`, `black` (each `{games, wins, draws, losses}`) and `recent` (latest 10 games) |
+| `GET /api/games/stats?user=<username>` | – | Public profile stats of an account: `total`, `players`, `stockfish`, `others`, `white`, `black` (each `{games, wins, draws, losses}`), `recent` (latest 10 games) and `ratings` (`overall`, `players`, `stockfish`: `{rating, peak, rank, of, games}` or null) |
+| `GET /api/games/leaderboard?kind=overall\|players\|stockfish&limit=50` | – | Elo ladder, best first: `{kind, total, start, players: [{rank, user, rating, peak, games, wins, draws, losses}]}` (limit up to 200) |
+| `GET /api/games/live?limit=20` | – | Games being played now (both sides connected): `{games: [brief]}` |
+| `GET /api/games/recent?limit=20` | – | Latest finished games (not aborted, at least one move per side): `{games: [brief]}` |
+| `POST /api/games/mine` | `{tokens: [...]}` (up to 100) | The ongoing games of these player tokens, each a brief plus `you` and `token`. Unknown or finished tokens are left out |
 | `POST /api/games/{id}/rules` | `{token, analysis}` | Allow (`true`) or forbid (`false`) Stockfish analysis mid-game. Only in games created with `agent: true` (`409 rules_locked` otherwise) |
+
+A *brief* is `{game_id, status, result, reason, ply, turn, players: {white, black: {name, user, engine}}, clock, move_time_ms, created_at, last_move_at}`.
 
 **Accounts**: the web client sends `me: "white"|"black"` on create and calls `claim` when a logged-in player opens a game. The bot service then asks the web app (`LIBRARY_API_URL`, with the request's `chess_sid` session cookie) who that is and stores the username on that side: `players.<side>.user` in the game state, and the game counts in that account's stats. `client_engine_side` marks the side a browser's own Stockfish plays (`players.<side>.browser_engine`). Bots and agents need none of this.
 

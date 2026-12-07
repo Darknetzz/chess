@@ -45,6 +45,21 @@ export const netStore = {
       /* storage unavailable: the game still works until reload */
     }
   },
+  /** Player tokens of every game this browser has joined. */
+  tokens() {
+    const out = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k?.startsWith('chess.net.')) continue;
+        const t = this.get(k.slice('chess.net.'.length)).token;
+        if (t) out.push(t);
+      }
+    } catch {
+      /* storage unavailable */
+    }
+    return out;
+  },
   drop(id) {
     try {
       localStorage.removeItem(KEY(id));
@@ -92,4 +107,9 @@ export const botApi = {
   /** Tie the token's side to the logged-in account (the server reads the session cookie); no-op for guests. */
   claim: (id, token) => req(`${id}/claim`, { method: 'POST', body: { token } }),
   stats: (user) => req(`stats?user=${encodeURIComponent(user)}`),
+  leaderboard: (kind, limit = 50) => req(`leaderboard?kind=${encodeURIComponent(kind)}&limit=${limit}`),
+  live: (limit = 20) => req(`live?limit=${limit}`),
+  recent: (limit = 20) => req(`recent?limit=${limit}`),
+  /** Ongoing games of these player tokens, each with the side it plays ("you"). */
+  mine: (tokens) => req('mine', { method: 'POST', body: { tokens } }),
 };

@@ -198,6 +198,14 @@ const q = {
   byUser: db.prepare(`SELECT id, created_at, last_move_at, status, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side
     FROM games WHERE (white_user = :user OR black_user = :user) AND status NOT IN ('ongoing', 'aborted')
     AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user) ORDER BY created_at DESC`),
+  // Rated games (leaderboard), oldest first: decisive or drawn, an account on at least one side, not against oneself, no Stockfish help.
+  rated: db.prepare(`SELECT result, white_name, black_name, white_user, black_user, engine_side, engine_level, client_engine_side
+    FROM games WHERE status NOT IN ('ongoing', 'aborted') AND result IN ('1-0', '0-1', '1/2-1/2')
+    AND (white_user IS NOT NULL OR black_user IS NOT NULL) AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user)
+    AND analysis = 0 AND eval_bar = 0 ORDER BY COALESCE(last_move_at, created_at), created_at`),
+  // Latest finished games with at least one move per side (menu: recent results).
+  recent: db.prepare(`SELECT * FROM games WHERE status NOT IN ('ongoing', 'aborted') AND instr(moves, ' ') > 0
+    ORDER BY COALESCE(last_move_at, created_at) DESC LIMIT ?`),
 };
 
 const hash = (t) => createHash('sha256').update(t).digest('hex');
@@ -704,7 +712,149 @@ function stats(user) {
       });
     }
   }
+  const r = ratings();
+  out.ratings = Object.fromEntries(LADDERS.map((k) => {
+    const e = r[k].find((x) => x.user.toLowerCase() === lower);
+    return [k, e ? { rating: e.rating, peak: e.peak, rank: e.rank, of: r[k].length, games: e.games } : null];
+  }));
   return out;
+}
+
+// ---------- ratings & menu lists ----------
+// Elo per account, recomputed from the game history (cached briefly). Three ladders:
+//   players   = games between two accounts (both ratings move);
+//   stockfish = games against Stockfish, which has a fixed rating per level;
+//   overall   = both of those together.
+// Games against guests and bots are not rated (anyone can play themselves in a second browser).
+const ELO_START = 1200;
+const ELO_K = 32;
+const RATINGS_TTL_MS = 15_000;
+const LADDERS = ['overall', 'players', 'stockfish'];
+/** Fixed rating of Stockfish at a skill level (0-20): a rough guide, 1000 at level 0 to 3000 at level 20. */
+const stockfishElo = (level) => 1000 + 100 * Math.min(20, Math.max(0, level));
+let ratingsCache = null;
+
+function ratings() {
+  if (ratingsCache && Date.now() - ratingsCache.at < RATINGS_TTL_MS) return ratingsCache;
+  const ladders = Object.fromEntries(LADDERS.map((k) => [k, new Map()])); // lower-case username -> entry
+  const entry = (ladder, user) => {
+    const key = user.toLowerCase();
+    let e = ladders[ladder].get(key);
+    if (!e) ladders[ladder].set(key, (e = { user, rating: ELO_START, peak: ELO_START, games: 0, wins: 0, draws: 0, losses: 0 }));
+    e.user = user; // latest spelling
+    return e;
+  };
+  const score = (result, c) => (result === '1/2-1/2' ? 0.5 : (result === '1-0') === (c === 'w') ? 1 : 0);
+  const tally = (e, s) => {
+    e.games++;
+    e[s === 1 ? 'wins' : s === 0 ? 'losses' : 'draws']++;
+    e.peak = Math.max(e.peak, e.rating);
+  };
+  const expect = (r, opp) => 1 / (1 + 10 ** ((opp - r) / 400));
+  for (const g of q.rated.all()) {
+    const engineSide = g.engine_side || g.client_engine_side;
+    const users = { w: g.white_user, b: g.black_user };
+    if (engineSide) {
+      const c = engineSide === 'w' ? 'b' : 'w';
+      if (!users[c]) continue;
+      // Browser Stockfish games only keep the level in the engine's name.
+      const level = g.engine_side ? g.engine_level : Number(/level (\d+)/.exec(g[`${SIDE[engineSide]}_name`] || '')?.[1] ?? 5);
+      const sf = stockfishElo(level);
+      const s = score(g.result, c);
+      for (const ladder of ['overall', 'stockfish']) {
+        const e = entry(ladder, users[c]);
+        e.rating += ELO_K * (s - expect(e.rating, sf));
+        tally(e, s);
+      }
+    } else if (users.w && users.b) {
+      const s = score(g.result, 'w');
+      for (const ladder of ['overall', 'players']) {
+        const w = entry(ladder, users.w);
+        const b = entry(ladder, users.b);
+        const ew = expect(w.rating, b.rating);
+        w.rating += ELO_K * (s - ew);
+        b.rating += ELO_K * (1 - s - (1 - ew));
+        tally(w, s);
+        tally(b, 1 - s);
+      }
+    }
+  }
+  const out = { at: Date.now() };
+  for (const k of LADDERS) {
+    const list = [...ladders[k].values()]
+      .map((e) => ({ ...e, rating: Math.round(e.rating), peak: Math.round(e.peak) }))
+      .sort((a, b) => b.rating - a.rating || b.games - a.games || a.user.localeCompare(b.user));
+    list.forEach((e, i) => (e.rank = i + 1));
+    out[k] = list;
+  }
+  ratingsCache = out;
+  return out;
+}
+
+/** Leaderboard of one ladder: the top players, best first. */
+function leaderboard(kind, limit) {
+  if (!LADDERS.includes(kind)) throw err(400, 'invalid_kind', `"kind" must be one of ${LADDERS.join(', ')}`);
+  const n = Math.min(200, Math.max(1, Number.parseInt(limit, 10) || 50));
+  const r = ratings();
+  return { kind, total: r[kind].length, start: ELO_START, players: r[kind].slice(0, n) };
+}
+
+/** A game in a few fields, for lists (menu: live, recent, your games). */
+function brief(row, chess = null) {
+  const ply = chess ? chess.history().length : row.moves ? row.moves.split(' ').length : 0;
+  return {
+    game_id: row.id,
+    status: row.status,
+    result: row.result,
+    reason: row.reason,
+    ply,
+    turn: chess ? SIDE[chess.turn()] : null,
+    players: Object.fromEntries(['w', 'b'].map((c) => [SIDE[c], {
+      name: row[`${SIDE[c]}_name`] || null,
+      user: row[`${SIDE[c]}_user`] || null,
+      engine: row.engine_side === c || row.client_engine_side === c,
+    }])),
+    clock: isClock(row) ? { initial_ms: row.clock_ms, increment_ms: row.increment_ms } : null,
+    move_time_ms: row.move_time_ms,
+    created_at: row.created_at,
+    last_move_at: row.last_move_at,
+  };
+}
+
+/** Games being played right now: both sides connected, newest activity first. */
+function liveGames(limit) {
+  const n = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 20));
+  return {
+    games: [...live.values()]
+      .filter((g) => g.row.status === 'ongoing' && g.row.joined_at != null && connected(g, 'w') && connected(g, 'b'))
+      .sort((a, b) => (b.row.last_move_at || b.row.joined_at) - (a.row.last_move_at || a.row.joined_at))
+      .slice(0, n)
+      .map((g) => brief(g.row, g.chess)),
+  };
+}
+
+function recentGames(limit) {
+  const n = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 20));
+  return { games: q.recent.all(n).map((r) => brief(r)) };
+}
+
+/** The ongoing games of the given player tokens (a browser's stored tokens), with the side each token plays. */
+function mine(body) {
+  const tokens = body?.tokens;
+  if (!Array.isArray(tokens) || tokens.length > 100 || tokens.some((t) => typeof t !== 'string' || t.length > 200)) {
+    throw err(400, 'invalid_tokens', '"tokens" must be a list of up to 100 tokens');
+  }
+  const games = [];
+  for (const t of new Set(tokens)) {
+    const h = hash(t);
+    const row = q.byHash.get(h, h);
+    const g = row && live.get(row.id);
+    if (!g || g.row.status !== 'ongoing') continue;
+    const side = g.row.white_hash === h ? 'w' : 'b';
+    games.push({ ...brief(g.row, g.chess), you: SIDE[side], token: t });
+  }
+  games.sort((a, b) => (b.last_move_at || b.created_at) - (a.last_move_at || a.created_at));
+  return { games };
 }
 
 function create(body, req, user = null) {
@@ -1219,12 +1369,20 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/healthz') return send(res, 200, { ok: true });
   if (url.pathname === '/mcp') return handleMcp(req, res);
-  if (url.pathname === '/api/games/stats') {
-    if (req.method !== 'GET') {
-      res.setHeader('Allow', 'GET');
-      throw err(405, 'method_not_allowed', 'Use GET for this endpoint');
+  const lists = {
+    stats: () => stats(url.searchParams.get('user')),
+    leaderboard: () => leaderboard(url.searchParams.get('kind') || 'overall', url.searchParams.get('limit')),
+    live: () => liveGames(url.searchParams.get('limit')),
+    recent: () => recentGames(url.searchParams.get('limit')),
+  };
+  const named = /^\/api\/games\/(stats|leaderboard|live|recent|mine)\/?$/.exec(url.pathname)?.[1];
+  if (named) {
+    const want = named === 'mine' ? 'POST' : 'GET';
+    if (req.method !== want) {
+      res.setHeader('Allow', want);
+      throw err(405, 'method_not_allowed', `Use ${want} for this endpoint`);
     }
-    return send(res, 200, stats(url.searchParams.get('user')));
+    return send(res, 200, named === 'mine' ? mine(await readJson(req)) : lists[named]());
   }
   const m = url.pathname.match(ROUTE);
   if (!m) throw err(404, 'not_found', 'Unknown endpoint');

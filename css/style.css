@@ -665,3 +665,44 @@ dialog.profile-dialog { width: min(560px, 94vw); }
 .badge.o-win { background: var(--accent); color: #fff; margin-left: 0; }
 .badge.o-loss { background: #b33a3a; color: #fff; margin-left: 0; }
 .badge.o-draw { margin-left: 0; }
+
+/* ---- Main menu --------------------------------------------------------- */
+.panel h1 { display: flex; align-items: center; gap: 8px; }
+.menu-btn { padding: 4px 6px; }
+.home { position: fixed; inset: 0; z-index: 50; overflow-y: auto; background: var(--bg); }
+.home[hidden] { display: none; }
+body.menu-open { overflow: hidden; }
+.home-inner { max-width: 1080px; margin: 0 auto; padding: 20px 16px 32px; }
+.home-head { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 18px; }
+.home-head h1 { margin: 0; font-size: 30px; }
+.home-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
+.home-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.home-card { padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
+.home-card[hidden] { display: none; }
+.home-card h2 { margin: 0; font-size: 16px; display: flex; align-items: center; }
+.home-card .games-list { max-height: 320px; }
+.home-card .profile-note { margin: 0; }
+.menu-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.menu-actions button { padding: 12px 8px; font-size: 15px; }
+.menu-actions .primary { grid-column: 1 / -1; background: var(--accent); border-color: var(--accent); color: #fff; }
+.menu-actions .primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, #000); }
+.me-head { display: flex; align-items: center; gap: 12px; }
+.me-name { font-size: 18px; font-weight: 600; }
+.me-ratings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.me-rating { display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border-radius: 8px; background: var(--btn); font-size: 12px; text-align: center; }
+.me-rating b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.me-guest { display: flex; flex-direction: column; gap: 8px; }
+.me-guest p { margin: 0; }
+.menu-board { max-height: 460px; overflow-y: auto; }
+.menu-board > p { margin: 0; }
+.board-table th:nth-child(2), .board-table td:first-child { text-align: left; }
+.board-table td:first-child { width: 2.5em; color: var(--muted); }
+.board-table tbody th { font-weight: 500; max-width: 0; width: 50%; }
+.board-table tr.me { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.game-row .badge.o-win { margin-left: 6px; }
+@media (max-width: 760px) {
+  .home-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .menu-actions button:not(.primary) { flex-direction: column; gap: 4px; font-size: 13px; }
+}

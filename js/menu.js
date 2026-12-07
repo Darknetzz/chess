@@ -1,0 +1,174 @@
+// Main menu: a landing screen over the board with the main actions, your rating, your ongoing online games,
+// the leaderboard (overall / vs players / vs Stockfish), games being played right now and the latest results.
+/* global $ */
+import { api } from './api.js';
+import { botApi, netStore, gameLink } from './botgame.js';
+import { avatarHtml, playerHtml } from './avatar.js';
+import { esc } from './util.js';
+import { setButton } from './icons.js';
+
+const LADDERS = [
+  ['overall', 'Overall'],
+  ['players', 'vs players'],
+  ['stockfish', 'vs Stockfish'],
+];
+const REFRESH_MS = 20_000;
+
+const pname = (p, side) => ({ name: p.name || p.user || (side === 'white' ? 'White' : 'Black'), user: p.user, kind: p.engine ? 'engine' : p.name === 'Bot' ? 'bot' : null });
+const vs = (g) => `${playerHtml(pname(g.players.white, 'white'))} <span class="muted">vs</span> ${playerHtml(pname(g.players.black, 'black'))}`;
+const tc = (g) => (g.clock ? `${+(g.clock.initial_ms / 60000).toFixed(2)}+${+(g.clock.increment_ms / 1000).toFixed(1)}` : `${Math.round(g.move_time_ms / 1000)}s/move`);
+const moveNo = (ply) => (ply ? `move ${Math.ceil(ply / 2)}` : 'not started');
+
+function ago(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(ms).toLocaleDateString([], { dateStyle: 'medium' });
+}
+
+/**
+ * @param {object} opts
+ *   canContinue()  -> true when there is a game on the board worth going back to
+ *   onNewGame(), onLibrary(), onSettings(), onLogin()
+ */
+export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogin }) {
+  const $menu = $('#menu');
+  let ladder = 'overall';
+  let timer = null;
+  let seq = 0; // drops answers of an older refresh
+
+  const isOpen = () => !$menu.prop('hidden');
+
+  function renderMe(stats) {
+    const u = api.user;
+    if (!u) {
+      $('#menu-me').html(`<div class="me-guest"><p>Log in to get a rating and a place on the leaderboard.</p>
+        <button type="button" class="menu-login">Log in or register</button></div>`);
+      return;
+    }
+    const head = `<div class="me-head">${avatarHtml({ name: u.username, user: u.username }, 'lg')}
+      <div><div class="me-name" data-user="${esc(u.username)}">${esc(u.username)}</div>`;
+    if (!stats) {
+      $('#menu-me').html(`${head}<div class="muted">${stats === null ? 'Loading…' : 'Statistics are not available right now.'}</div></div></div>`);
+      return;
+    }
+    const t = stats.total;
+    const cells = LADDERS.map(([k, label]) => {
+      const r = stats.ratings?.[k];
+      return `<div class="me-rating"><span class="muted">${label}</span><b>${r ? r.rating : '–'}</b><span class="muted">${r ? `#${r.rank} of ${r.of}` : 'unrated'}</span></div>`;
+    }).join('');
+    $('#menu-me').html(`${head}<div class="muted">${t.games} game${t.games === 1 ? '' : 's'} · ${t.wins} won · ${t.draws} drawn · ${t.losses} lost</div></div></div>
+      <div class="me-ratings">${cells}</div>`);
+  }
+
+  function renderMine(games) {
+    $('#menu-mine-box').prop('hidden', !games?.length);
+    if (!games?.length) return $('#menu-mine').html('');
+    $('#menu-mine').html(games.map((g) => {
+      const turn = g.turn === g.you;
+      return `<div class="game-row">
+        <div class="game-info"><div class="game-players">${vs(g)}${turn ? '<span class="badge o-win">Your move</span>' : ''}</div>
+          <div class="game-sub muted">You play ${esc(g.you)} · ${esc(tc(g))} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
+        <div class="game-actions"><a class="btn" href="?game=${encodeURIComponent(g.game_id)}">Resume</a></div>
+      </div>`;
+    }).join(''));
+  }
+
+  function renderBoard(data) {
+    if (!data) return $('#menu-board').html('<p class="muted">The leaderboard is not available right now.</p>');
+    if (!data.players.length) {
+      return $('#menu-board').html(`<p class="muted">Nobody is rated here yet. ${ladder === 'stockfish' ? 'Beat Stockfish while logged in' : 'Play a game while logged in'} to get on the board.</p>`);
+    }
+    const me = api.user?.username.toLowerCase();
+    $('#menu-board').html(`<table class="profile-table board-table">
+      <thead><tr><th>#</th><th>Player</th><th title="Elo rating">Rating</th><th>Games</th><th title="Won / drawn / lost">W/D/L</th></tr></thead>
+      <tbody>${data.players.map((p) => `<tr${p.user.toLowerCase() === me ? ' class="me"' : ''}>
+        <td>${p.rank}</td><th>${playerHtml({ name: p.user, user: p.user })}</th><td><b>${p.rating}</b></td><td>${p.games}</td>
+        <td>${p.wins}/${p.draws}/${p.losses}</td></tr>`).join('')}</tbody>
+    </table>`);
+  }
+
+  function renderLive(data) {
+    if (!data) return $('#menu-live').html('<p>Not available right now.</p>');
+    if (!data.games.length) return $('#menu-live').html('<p class="muted">No games right now.</p>');
+    $('#menu-live').html(data.games.map((g) => `<div class="game-row">
+      <div class="game-info"><div class="game-players">${vs(g)}</div>
+        <div class="game-sub muted">${esc(tc(g))} · ${esc(moveNo(g.ply))}</div></div>
+      <div class="game-actions"><a class="btn" href="${esc(gameLink(g.game_id))}">Watch</a></div>
+    </div>`).join(''));
+  }
+
+  function renderRecent(data) {
+    if (!data) return $('#menu-recent').html('<p>Not available right now.</p>');
+    if (!data.games.length) return $('#menu-recent').html('<p class="muted">No finished games yet.</p>');
+    $('#menu-recent').html(data.games.map((g) => {
+      const res = g.result === '1-0' ? '1–0' : g.result === '0-1' ? '0–1' : g.result === '1/2-1/2' ? '½–½' : '*';
+      return `<div class="game-row">
+        <div class="game-info"><div class="game-players">${vs(g)}<span class="badge r${esc(g.result.replace(/\D/g, ''))}">${res}</span></div>
+          <div class="game-sub muted">${esc(String(g.status).replace(/_/g, ' '))} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
+        <div class="game-actions"><a class="btn" href="${esc(gameLink(g.game_id))}">View</a></div>
+      </div>`;
+    }).join(''));
+  }
+
+  async function loadBoard() {
+    const n = ++seq;
+    $('#menu-tabs button').each((_, b) => b.setAttribute('aria-selected', String(b.dataset.ladder === ladder)));
+    const data = await botApi.leaderboard(ladder).catch(() => null);
+    if (n === seq) renderBoard(data);
+  }
+
+  async function refresh() {
+    const user = api.user?.username;
+    const tokens = netStore.tokens();
+    if (user) renderMe(null);
+    else renderMe();
+    const [stats, mineR, liveR, recentR] = await Promise.all([
+      user ? botApi.stats(user).catch(() => undefined) : Promise.resolve(),
+      tokens.length ? botApi.mine(tokens).catch(() => null) : Promise.resolve(null),
+      botApi.live().catch(() => null),
+      botApi.recent().catch(() => null),
+      loadBoard(),
+    ]);
+    if (!isOpen()) return;
+    if (user && api.user?.username === user) renderMe(stats);
+    renderMine(mineR?.games);
+    renderLive(liveR);
+    renderRecent(recentR);
+  }
+
+  function open() {
+    setButton($('#menu-continue'), null, canContinue() ? 'Continue game' : 'Go to the board');
+    $menu.prop('hidden', false);
+    document.body.classList.add('menu-open');
+    refresh();
+    clearInterval(timer);
+    timer = setInterval(() => document.visibilityState === 'visible' && refresh(), REFRESH_MS);
+    $menu.find('.menu-actions button:not([hidden])').first().trigger('focus');
+  }
+
+  function close() {
+    $menu.prop('hidden', true);
+    document.body.classList.remove('menu-open');
+    clearInterval(timer);
+    timer = null;
+  }
+
+  $('#menu-continue').on('click', close);
+  $('#menu-new').on('click', () => (close(), onNewGame()));
+  $('#menu-games').on('click', () => onLibrary());
+  $('#menu-settings').on('click', () => onSettings());
+  $menu.on('click', '.menu-login', () => onLogin());
+  $('#menu-tabs').on('click', 'button', (e) => {
+    ladder = e.currentTarget.dataset.ladder;
+    loadBoard();
+  });
+  $(document).on('keydown', (e) => {
+    if (!isOpen() || e.key !== 'Escape' || $('dialog[open]').length || e.target.closest?.('input, textarea, select')) return;
+    e.preventDefault();
+    close();
+  });
+
+  return { open, close, isOpen, refresh };
+}
