@@ -18,4 +18,14 @@ GitLab CI builds `linux/amd64` + `linux/arm64` images of the web app (`Dockerfil
 
 Release: add a `## [vX.Y.Z] - YYYY-MM-DD` section at the top of `CHANGELOG.md` (leave it uncommitted), then `scripts/release.sh X.Y.Z --dry-run` and `scripts/release.sh X.Y.Z`. It lints, commits "Release vX.Y.Z", tags, pushes `dev` + tag to GitLab, waits (up to 10 min) for the mirror to copy the tag to GitHub, and creates the GitHub release with `gh`.
 
+## Deploy (chess.roste.org)
+
+docker02 runs the Arcane project `chess` (`/var/lib/docker/volumes/arcane-data/_data/projects/chess`, no `.git`) with `CHESS_IMAGE_TAG=edge` in its `.env`, so it tracks `dev`, not releases. Watchtower there pulls new images daily at 04:00. To deploy right away, once the `dev` pipeline has pushed `edge`:
+
+```sh
+ssh docker02 'cd /var/lib/docker/volumes/arcane-data/_data/projects/chess && docker compose -p chess pull -q && docker compose -p chess up -d'
+```
+
+Check: `https://chess.roste.org/version.json` shows the new build, and `docker inspect chess` has the commit as `org.opencontainers.image.revision`. The project files are owned by Arcane (uid 65532): edit them with `sudo`.
+
 CI variables on the GitLab project: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `GHCR_USERNAME`, `GHCR_TOKEN` (GitHub classic PAT, `write:packages`). Tokens are masked + protected, so `dev` and `v*` tags are protected refs. Without any token the `docker` job is skipped. Needs a privileged runner (docker:dind).
