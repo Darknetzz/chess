@@ -600,3 +600,6 @@ button[hidden] { display: none; }
 .engine-mode .pselect-btn { flex: 1; min-width: 0; }
 .pv-engine { display: inline-flex; color: var(--muted); }
 .pv-engine-bar, .pv-engine-full { color: var(--accent); }
+.pv-side { position: relative; display: inline-flex; padding: 1px; border-radius: 4px; background: var(--light); }
+.pv-side img { width: 22px; height: 22px; }
+.pv-side-random img + img { position: absolute; inset: 1px; clip-path: inset(0 0 0 50%); }

@@ -15,6 +15,7 @@ import { remoteFromUrl, botApi, netStore, gameLink } from './botgame.js';
 import { premoveDests, applyPremoves } from './premove.js';
 import { engineModeSelect, modeOf } from './engine-mode.js';
 import { confirmDialog, alertDialog } from './dialog.js';
+import { enhanceSelect } from './preview-select.js';
 
 hydrateIcons();
 
@@ -53,6 +54,9 @@ let game = new Chess();
 // Stockfish help dropdowns: toolbar + Settings show the current mode, the New game dialog picks the game's rule.
 const engineSelects = ['#engine-mode', '#settings-engine'].map((sel) => engineModeSelect($(sel)[0], (m) => setEngineMode(m)));
 const ngEngine = engineModeSelect($('#ng-engine')[0], () => {});
+// "You play": a king of that colour (Random: half white, half black) in the current piece set.
+const ngSide = enhanceSelect($('#ng-side')[0], (c) => `<span class="pv-side pv-side-${c}">${
+  (c === 'random' ? ['w', 'b'] : [c]).map((k) => `<img src="${pieceUrl(k, 'k')}" alt="">`).join('')}</span>`);
 let thinking = false;
 let thinkToken = 0;
 let engineError = null;
@@ -1073,6 +1077,7 @@ function askNewGame() {
   if (state.replay) return;
   $('#ng-error').text('');
   $('#ng-side').val(state.settings.side);
+  ngSide.refresh();
   $('#ng-level').val(state.settings.level);
   $('#ng-level-out').text(state.settings.level);
   $('#ng-tc').val(state.settings.timeControl);
