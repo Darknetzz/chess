@@ -2,6 +2,10 @@
 
 Releases are `vX.Y.Z` tags (see `AGENTS.md`). Every push to `dev` also publishes `edge` and `build-N` images.
 
+## [v1.1.2] - 2026-12-07
+
+- New game dialog: New / Import / Join tabs instead of collapsible sections; an import uses the same game options, and the Start button joins on the Join tab
+
 ## [v1.1.1] - 2026-12-05
 
 - Confirm and alert prompts use an in-page dialog instead of the browser's native popups
