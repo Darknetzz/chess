@@ -2,6 +2,18 @@
 
 Releases are `vX.Y.Z` tags (see `AGENTS.md`). Every push to `dev` also publishes `edge` and `build-N` images.
 
+## [v1.2.0] - 2026-12-08
+
+- Main menu: a landing screen with your rating, your ongoing games, the leaderboard (overall / vs players / vs Stockfish), live games and recent results
+- Top bar with the menu button and your account, always visible
+- Avatars and public player profiles (`?player=<name>`); choose the cut-out of a profile picture (drag, zoom) before saving
+- Ranked or casual games
+- Unfinished local games: badge in My games, Resume from the menu
+- Recent results and profiles show how a game ended (checkmate, resignation, time…)
+- Opening the main menu from an online game shows the plain home URL, so a reload stays on the menu
+- "You play" dropdown: king piece previews
+- MCP: `analyze_position` (Stockfish analysis); `create_game` defaults to 10 min per move instead of 30 s
+
 ## [v1.1.3] - 2026-12-07
 
 - Offer draw in local Stockfish games (free undo/redo): Stockfish accepts when it rates its side at +0.5 or worse, like in online games
