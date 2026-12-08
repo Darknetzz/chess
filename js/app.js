@@ -1032,6 +1032,8 @@ const account = initAccount({
     if (remote) {
       remote.claiming = false;
       maybeClaim();
+      remote.recover = undefined;
+      maybeRecoverable();
     }
     if (menu.isOpen()) menu.refresh();
   },
@@ -1041,6 +1043,11 @@ const account = initAccount({
     idsByToken.delete(state.gameToken);
     savedSig = null;
     if (state.replay) exitReplay(false);
+    if (remote) {
+      remote.recover = undefined;
+      remote.recovered = null;
+      renderNet();
+    }
     update();
     if (menu.isOpen()) menu.refresh();
   },
@@ -1603,6 +1610,16 @@ function renderNet() {
     $('#net-bot-cmd').val(`node bot/random_bot.mjs ${location.origin} ${remote.id} ${remote.botToken}`);
   }
   $('#net-watch-url').val(gameLink(remote.id));
+  const sides = (!over && remote.recover) || [];
+  $('#net-recover').prop('hidden', !sides.length);
+  setHtml('#net-recover-btns', sides.map((side) => `<button type="button" data-recover="${side}">${icon('key-round')}<span class="lbl">${sides.length > 1 ? `Show ${side} token` : 'Show token'}</span></button>`).join(''));
+  const got = !over && remote.recovered;
+  $('#net-recover-out').prop('hidden', !got);
+  if (got) {
+    $('#net-recover-side').text(got.side);
+    $('#net-recover-token').val(got.token);
+    $('#net-recover-url').val(gameLink(remote.id, got.token));
+  }
   renderNetActions();
 }
 
@@ -1865,6 +1882,7 @@ function applyServer(s) {
   netEngineAnswer();
   maybeSaveNet();
   maybeClaim();
+  maybeRecoverable();
   runPremove();
 }
 
@@ -1876,6 +1894,41 @@ function maybeClaim() {
   remote.claiming = true; // one try per page load: the server may not know the session (no web app behind it)
   botApi.claim(remote.id, remote.token).then((next) => !remote.busy && applyServer(next), () => {});
 }
+
+/** Which sides the logged-in account may get a new token for (it created the game, or is an admin): once per page load and login. */
+function maybeRecoverable() {
+  const s = remote?.server;
+  if (!s || !api.user || remote.recover !== undefined || s.status !== 'ongoing') return;
+  remote.recover = null; // asking
+  botApi.recoverable(remote.id).then((r) => {
+    remote.recover = r.sides || [];
+    renderNet();
+  }, () => {});
+}
+
+$(document).on('click', '[data-recover]', async (e) => {
+  const side = e.currentTarget.dataset.recover;
+  if (!remote || !await confirmDialog(`Issue a new token for ${side}? The current ${side} token stops working: whoever plays ${side} with it is cut off.`, { ok: 'New token' })) return;
+  let s;
+  try {
+    s = await botApi.recover(remote.id, side);
+  } catch (err) {
+    await alertDialog(`Could not issue a new token: ${err.message}`);
+    return;
+  }
+  // This browser's own copies of that side's token keep working (the long-poll wakes with the new state by itself).
+  const c = side[0];
+  if (remote.side === c) {
+    remote.token = s.token;
+    netStore.set(remote.id, { token: s.token });
+  } else {
+    const patch = {};
+    for (const k of ['invite', 'botToken', 'engineToken']) if (remote[k]) patch[k] = remote[k] = s.token;
+    netStore.set(remote.id, patch);
+  }
+  remote.recovered = { side, token: s.token };
+  renderNet();
+});
 
 async function remoteMove(move, animate, skipConfirm = false) {
   if (state.settings.confirmMove && !skipConfirm) {
@@ -2108,6 +2161,7 @@ api.init().then((user) => {
   if (remote) {
     maybeSaveNet();
     maybeClaim();
+    maybeRecoverable();
   }
   // ?player=<username>: a shareable link to a profile.
   const player = new URLSearchParams(location.search).get('player');

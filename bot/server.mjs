@@ -195,11 +195,20 @@ if (db.prepare('PRAGMA user_version').get().user_version < 12) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 13) {
+  // creator: web-app account (username) that created the game (session cookie or API key); it may get new tokens with recover_token.
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN creator TEXT COLLATE NOCASE;
+    PRAGMA user_version = 13;
+    COMMIT;
+  `);
+}
 const q = {
   insert: db.prepare(`INSERT INTO games (id, created_at, white_hash, black_hash, move_time_ms, deadline_at, white_name, black_name, engine_side, engine_level,
     clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side, rated,
-    moves, start_ply)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    moves, start_ply, creator)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   get: db.prepare('SELECT * FROM games WHERE id = ?'),
   ongoing: db.prepare(`SELECT * FROM games WHERE status = 'ongoing'`),
   save: db.prepare(`UPDATE games SET moves = ?, status = ?, result = ?, reason = ?, last_move_at = ?, deadline_at = ?, white_ms = ?, black_ms = ?, joined_at = ?,
@@ -214,6 +223,7 @@ const q = {
   restart: db.prepare('UPDATE games SET deadline_at = ?, last_move_at = ?, joined_at = ? WHERE id = ?'),
   name: { w: db.prepare('UPDATE games SET white_name = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_name = ? WHERE id = ?') },
   user: { w: db.prepare('UPDATE games SET white_user = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_user = ? WHERE id = ?') },
+  token: { w: db.prepare('UPDATE games SET white_hash = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_hash = ? WHERE id = ?') },
   // Finished games of an account, newest first (profile stats). Aborted games and games against oneself don't count.
   byUser: db.prepare(`SELECT id, created_at, last_move_at, status, reason, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated
     FROM games WHERE (white_user = :user OR black_user = :user) AND status NOT IN ('ongoing', 'aborted')
@@ -251,6 +261,7 @@ function load(id) {
   const g = {
     row, chess: replay(row), waiters: new Set(), timer: null, seen: { w: 0, b: 0 }, open: { w: 0, b: 0 }, presence: '',
     gen: 0, // bumped on every move and takeback; async engine work checks it to drop stale results
+    epoch: { w: 0, b: 0 }, // bumped when a side gets a new token: long-polls of the old token no longer count as connected
     asked: { draw: { w: -1, b: -1 }, takeback: { w: -1, b: -1 } }, // g.gen of each side's last offer: one per position
   };
   if (row.status === 'ongoing') {
@@ -697,6 +708,85 @@ async function whoami(req) {
   return user;
 }
 
+const keyCache = new Map(); // sha256(API key) -> { user, at }
+
+/**
+ * Username of the web-app account an API key ("ck_…") belongs to. Throws 401 for a key the web app rejects;
+ * null when the web app can't be reached.
+ */
+async function keyUser(key) {
+  if (!/^ck_[A-Za-z0-9_-]{20,100}$/.test(key)) throw err(401, 'invalid_api_key', 'Invalid API key (expected "ck_…" from Account → API key in the web app)');
+  const k = hash(key);
+  const hit = keyCache.get(k);
+  if (hit && Date.now() - hit.at < WHO_TTL_MS) return hit.user;
+  let r;
+  try {
+    r = await fetch(`${LIBRARY_API_URL.replace(/\/+$/, '')}/api/auth.php?a=me`, { headers: { 'X-Api-Key': key }, signal: AbortSignal.timeout(2000) });
+  } catch {
+    return null;
+  }
+  if (r.status === 401) throw err(401, 'invalid_api_key', 'The web app does not know this API key');
+  const name = r.ok ? (await r.json().catch(() => null))?.user?.username : null;
+  if (typeof name !== 'string' || !USER_RE.test(name)) return null;
+  if (keyCache.size > 5000) keyCache.clear();
+  keyCache.set(k, { user: name, at: Date.now() });
+  return name;
+}
+
+/** Account of a REST request: the "X-Api-Key" header, else the session cookie; null for guests. */
+const caller = (req) => (req.headers['x-api-key'] ? keyUser(String(req.headers['x-api-key']).trim()) : whoami(req));
+
+// ---------- token recovery ----------
+// Accounts (web-app usernames) that may get a new token for any side of any ongoing game.
+const ADMINS = new Set((process.env.ADMIN_USERS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Sides of an ongoing game the account may get a new token for: an admin any side, the creator the sides not bound to
+ * another account. Never the server engine's side.
+ */
+function recoverableSides(g, user) {
+  const r = g.row;
+  if (!user || r.status !== 'ongoing') return [];
+  const admin = ADMINS.has(user.toLowerCase());
+  if (!admin && !same(r.creator, user)) return [];
+  return ['w', 'b'].filter((c) => r.engine_side !== c && (admin || !r[`${SIDE[c]}_user`] || same(r[`${SIDE[c]}_user`], user)));
+}
+
+/**
+ * New token for a side (sideName: 'white' | 'black', optional when only one side can be recovered). The stored hash is
+ * replaced, so the old token stops working; the side shows as not connected and pending offers are dropped, so nothing
+ * from the lost session carries over. Returns the state plus "you" and "token".
+ */
+function reissue(g, user, sideName) {
+  const r = g.row;
+  if (!user) throw err(401, 'no_account', 'Recovering a token needs the web-app account that created the game: sign in, or send its API key as "X-Api-Key: ck_…"');
+  needOngoing(g);
+  if (!ADMINS.has(user.toLowerCase()) && !same(r.creator, user)) throw err(403, 'not_creator', `Game ${r.id} was not created by ${user}`);
+  const sides = recoverableSides(g, user);
+  if (!sides.length) throw err(403, 'not_recoverable', 'No side of this game can be recovered (engine sides, or sides bound to another account)');
+  let side = SIDE_CODE[sideName];
+  if (sideName == null) {
+    if (sides.length > 1) {
+      throw err(400, 'side_required', 'Both sides can be recovered: give "side" ("white" or "black"). The old token of that side stops working', { sides: sides.map((c) => SIDE[c]) });
+    }
+    side = sides[0];
+  } else if (!side) throw err(400, 'invalid_side', '"side" must be "white" or "black"');
+  else if (!sides.includes(side)) throw err(403, 'not_recoverable', `${SIDE[side]} can't be recovered (engine side, or bound to another account)`);
+  const token = randomBytes(32).toString('base64url');
+  r[`${SIDE[side]}_hash`] = hash(token);
+  q.token[side].run(r[`${SIDE[side]}_hash`], r.id);
+  g.epoch[side]++;
+  g.open[side] = 0;
+  g.seen[side] = 0;
+  r.draw_offer = null;
+  r.takeback_offer = null;
+  r.takeback_kind = null;
+  persist(g);
+  wake(g);
+  return { ...state(g), you: SIDE[side], token };
+}
+
 /** Bind the logged-in account to the token's side (once, while the game is on). Guests and engine sides are left alone. */
 function claim(g, body, user) {
   const side = authSide(g, body.token);
@@ -887,7 +977,7 @@ function mine(body) {
   return { games };
 }
 
-function create(body, req, user = null) {
+function create(body, req, user = null, creator = null) {
   let clock = null;
   if (body.clock != null) {
     const c = body.clock;
@@ -946,7 +1036,7 @@ function create(body, req, user = null) {
   q.insert.run(id, now, hash(tokens.white), hash(tokens.black), ms, now + JOIN_MS, names.white, names.black, engine?.side ?? null, engine?.level ?? null,
     clock?.initial ?? null, clock?.inc ?? null, clock?.initial ?? null, clock?.initial ?? null, body.premoves === false ? 0 : 1, body.eval_bar === true ? 1 : 0, body.analysis === true ? 1 : 0, body.agent === true ? 1 : 0,
     start.fen, start.source, autoTb, users.w, users.b, SIDE_CODE[body.client_engine_side] ?? null, rated ? 1 : 0,
-    start.moves.join(' '), start.moves.length);
+    start.moves.join(' '), start.moves.length, creator);
   const g = load(id);
   const out = { ...state(g) };
   // The server plays the engine side, so its token is never handed out.
@@ -1229,6 +1319,7 @@ function waitFor(g, since, side, signal, ms) {
   if (!Number.isInteger(since) || since < 0) throw err(400, 'invalid_since', '"since" must be a non-negative integer ply count');
   const s = state(g);
   if (s.ply !== since || s.status !== 'ongoing') return s; // != so a takeback below `since` returns at once
+  const epoch = side && g.epoch[side];
   if (side) {
     g.open[side]++;
     if (!checkJoined(g) && presenceSig(g) !== g.presence) wake(g); // tell the others before we start waiting ourselves
@@ -1240,7 +1331,7 @@ function waitFor(g, since, side, signal, ms) {
       closed = true;
       clearTimeout(t);
       g.waiters.delete(done);
-      if (side) {
+      if (side && g.epoch[side] === epoch) {
         g.open[side]--;
         g.seen[side] = Date.now();
       }
@@ -1274,6 +1365,13 @@ function markMcp(g) {
 }
 
 function mcpBackend(req, signal) {
+  // Caller's web-app account: the "X-Api-Key" header, else the server's default key (MCP_LIBRARY_KEY). Looked up once, when needed.
+  let account;
+  const me = () => {
+    const key = req.headers['x-api-key'] ? String(req.headers['x-api-key']).trim() : MCP_LIBRARY_KEY;
+    account ??= key ? keyUser(key) : Promise.resolve(null);
+    return account;
+  };
   const join = (id, token) => {
     const g = needGame(id);
     const side = token ? authSide(g, token) : null;
@@ -1289,9 +1387,20 @@ function mcpBackend(req, signal) {
     return withYou(fn(g, { ...extra, token }), side);
   };
   return {
-    create: (opts) => {
-      const s = create({ ...opts, agent: true }, req);
+    create: async (opts) => {
+      // A stale server default key must not break game creation (the game is then just not recoverable); a key the client sent must be right.
+      const who = await me().catch((e) => {
+        if (req.headers['x-api-key']) throw e;
+        return null;
+      });
+      const s = create({ ...opts, agent: true }, req, null, who);
       markMcp(load(s.game_id));
+      return s;
+    },
+    recover: async (id, side) => {
+      const g = needGame(id);
+      const s = reissue(g, await me(), side);
+      markMcp(g);
       return s;
     },
     get: (id, token) => {
@@ -1315,8 +1424,11 @@ function mcpBackend(req, signal) {
       return pgn(g, siteLink(req, g.row.id));
     },
     lookup: (token) => findByToken(token),
-    list: ({ status = 'ongoing', player = '', limit = 50 } = {}) =>
-      q.history.all({ status, player, limit }).map(({ id }) => load(id)).filter(Boolean).map(state),
+    list: async ({ status = 'ongoing', player = '', limit = 50 } = {}) => {
+      const user = await me().catch(() => null);
+      return q.history.all({ status, player, limit }).map(({ id }) => load(id)).filter(Boolean)
+        .map((g) => (recoverableSides(g, user).length ? { ...state(g), recoverable: true } : state(g)));
+    },
     library: (key, query) => libraryFetch(LIBRARY_API_URL, key, query),
     libraryKey: MCP_LIBRARY_KEY || undefined,
     ...(analysers && {
@@ -1397,7 +1509,7 @@ async function handleMcp(req, res) {
   return send(res, code === RPC.version || code === RPC.headerMismatch || code === RPC.invalid ? 400 : 200, reply);
 }
 
-const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|pgn))?)?\/?$/;
+const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|pgn|recover))?)?\/?$/;
 const POST_ACTIONS = { move, name: rename, resign, abort, draw, takeback, rules };
 
 async function handle(req, res) {
@@ -1422,6 +1534,7 @@ async function handle(req, res) {
   const m = url.pathname.match(ROUTE);
   if (!m) throw err(404, 'not_found', 'Unknown endpoint');
   const [, id, action] = m;
+  if (action === 'recover' && id !== 'by-token') return handleRecover(req, res, id);
   const want = !id ? 'POST' : !action || action === 'wait' || action === 'pgn' || id === 'by-token' ? 'GET' : 'POST';
   if (req.method !== want) {
     res.setHeader('Allow', want);
@@ -1429,7 +1542,8 @@ async function handle(req, res) {
   }
   if (!id) {
     const body = await readJson(req);
-    return send(res, 201, create(body, req, body.me ? await whoami(req) : null));
+    const who = await caller(req);
+    return send(res, 201, create(body, req, body.me ? who : null, who));
   }
   // Optional "Authorization: Bearer <token>" adds "you": the side that token plays.
   const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '')?.[1];
@@ -1452,6 +1566,24 @@ async function handle(req, res) {
   const body = await readJson(req);
   const s = action === 'claim' ? claim(g, body, await whoami(req)) : POST_ACTIONS[action](g, body);
   return send(res, 200, { ...s, you: SIDE[authSide(g, body.token)] });
+}
+
+/**
+ * GET /api/games/<id>/recover: { sides } the caller (session cookie or X-Api-Key) may get a new token for.
+ * POST with { side? }: a new token for that side (see reissue). The token is only ever in the response body.
+ */
+async function handleRecover(req, res, id) {
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    res.setHeader('Allow', 'GET, POST');
+    throw err(405, 'method_not_allowed', 'Use GET or POST for this endpoint');
+  }
+  const g = needGame(id);
+  const user = await caller(req);
+  if (req.method === 'GET') return send(res, 200, { game_id: g.row.id, user, sides: recoverableSides(g, user).map((c) => SIDE[c]) });
+  // A session cookie rides along with any request from the browser: insist on the web app's custom header (no cross-site forms).
+  if (!req.headers['x-api-key'] && req.headers['x-requested-with'] !== 'chess') throw err(403, 'csrf', 'Missing "X-Requested-With: chess" header');
+  const body = await readJson(req);
+  return send(res, 200, reissue(g, user, body.side));
 }
 
 const server = http.createServer((req, res) => {

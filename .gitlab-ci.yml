@@ -28,6 +28,12 @@ lint-node:
   script:
     - for f in bot/*.mjs; do node --check "$f"; done
 
+test-node:
+  stage: test
+  image: node:26.13.1-alpine
+  script:
+    - node --test bot/*.test.mjs
+
 docker:
   stage: publish
   image: docker:29.10.0

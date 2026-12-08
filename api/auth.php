@@ -44,7 +44,8 @@ function hash_password(string $pw): string
 
 if (method() === 'GET') {
     if ($action !== 'me') fail(405, 'Method not allowed');
-    respond(me(user_id()));
+    // With an API key: whose key it is (the bot service checks who created a game, for recover_token).
+    respond(me(api_key_user() ?? user_id()));
 }
 if (method() !== 'POST') fail(405, 'Method not allowed');
 

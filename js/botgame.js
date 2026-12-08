@@ -14,8 +14,7 @@ export class BotApiError extends Error {
   }
 }
 
-async function req(path, { method = 'GET', body, token, signal } = {}) {
-  const headers = {};
+async function req(path, { method = 'GET', body, token, signal, headers = {} } = {}) {
   if (body) headers['Content-Type'] = 'application/json';
   if (token && method === 'GET') headers.Authorization = `Bearer ${token}`;
   let res;
@@ -106,6 +105,10 @@ export const botApi = {
   setName: (id, token, name) => req(`${id}/name`, { method: 'POST', body: { token, name } }),
   /** Tie the token's side to the logged-in account (the server reads the session cookie); no-op for guests. */
   claim: (id, token) => req(`${id}/claim`, { method: 'POST', body: { token } }),
+  /** Sides the logged-in account (session cookie) may get a new token for: it created the game, or is an admin. */
+  recoverable: (id) => req(`${id}/recover`),
+  /** New token for that side ({ ...state, you, token }); the old one stops working. */
+  recover: (id, side) => req(`${id}/recover`, { method: 'POST', body: { side }, headers: { 'X-Requested-With': 'chess' } }),
   stats: (user) => req(`stats?user=${encodeURIComponent(user)}`),
   leaderboard: (kind, limit = 50) => req(`leaderboard?kind=${encodeURIComponent(kind)}&limit=${limit}`),
   live: (limit = 20) => req(`live?limit=${limit}`),
