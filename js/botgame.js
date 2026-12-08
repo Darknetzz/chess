@@ -111,5 +111,14 @@ export const botApi = {
   live: (limit = 20) => req(`live?limit=${limit}`),
   recent: (limit = 20) => req(`recent?limit=${limit}`),
   /** Ongoing games of these player tokens, each with the side it plays ("you"). */
-  mine: (tokens) => req('mine', { method: 'POST', body: { tokens } }),
+  mine: async (tokens) => {
+    // The server takes up to 100 tokens a call: a browser that has joined more games asks in batches.
+    const valid = [...new Set(tokens)].filter((t) => typeof t === 'string' && t.length <= 200);
+    const batches = [];
+    for (let i = 0; i < valid.length; i += 100) batches.push(valid.slice(i, i + 100));
+    const parts = await Promise.all(batches.map((b) => req('mine', { method: 'POST', body: { tokens: b } })));
+    const games = parts.flatMap((p) => p.games || []);
+    games.sort((a, b) => (b.last_move_at || b.created_at) - (a.last_move_at || a.created_at));
+    return { games };
+  },
 };
