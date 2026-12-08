@@ -205,7 +205,7 @@ const q = {
   name: { w: db.prepare('UPDATE games SET white_name = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_name = ? WHERE id = ?') },
   user: { w: db.prepare('UPDATE games SET white_user = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_user = ? WHERE id = ?') },
   // Finished games of an account, newest first (profile stats). Aborted games and games against oneself don't count.
-  byUser: db.prepare(`SELECT id, created_at, last_move_at, status, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated
+  byUser: db.prepare(`SELECT id, created_at, last_move_at, status, reason, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated
     FROM games WHERE (white_user = :user OR black_user = :user) AND status NOT IN ('ongoing', 'aborted')
     AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user) ORDER BY created_at DESC`),
   // Rated games (leaderboard), oldest first: ranked, decisive or drawn, an account on at least one side, not against oneself, no Stockfish help.
@@ -720,7 +720,7 @@ function stats(user) {
     }
     if (out.recent.length < 10) {
       out.recent.push({
-        game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, result: r.result, kind, rated: ranked,
+        game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, reason: r.reason, result: r.result, kind, rated: ranked,
         opponent: { name: r[`${SIDE[opp]}_name`] || null, user: oppUser || null },
       });
     }

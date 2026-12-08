@@ -19,7 +19,7 @@ import { enhanceSelect } from './preview-select.js';
 import { initProfile } from './profile.js';
 import { initMenu } from './menu.js';
 import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
-import { esc, USERNAME_RE } from './util.js';
+import { esc, endText, USERNAME_RE } from './util.js';
 
 hydrateIcons();
 
@@ -1503,7 +1503,6 @@ $(document).on('keydown', (e) => {
 window.addEventListener('pagehide', () => flushSave());
 
 // ---- Bot API game (server is the referee) ---------------------------------------
-const REASON_TEXT = { threefold: 'threefold repetition', fifty_move: '50-move rule', insufficient_material: 'insufficient material', agreement: 'by agreement' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Remaining move time as 42s, 3:05 or 23:59:59. */
@@ -1757,7 +1756,7 @@ function maybeSaveNet() {
     startFen: s.start_fen || DEFAULT_POSITION,
     moves: s.moves.map((m) => m.uci),
     result: s.result,
-    termination: remoteEndText(s).replace(/^./, (ch) => ch.toUpperCase()),
+    termination: remoteEndText(s),
     mode: 'net',
     humanColor: remote.side,
     botLevel: remote.engineLevel ?? s.players?.[s.players?.white?.engine ? 'white' : 'black']?.engine?.level ?? null,
@@ -1778,14 +1777,7 @@ function maybeSaveNet() {
 const tcLabel = (c) => `${+(c.initial_ms / 60000).toFixed(2)}+${+(c.increment_ms / 1000).toFixed(1)}`;
 
 function remoteEndText(s) {
-  const who = s.reason?.startsWith('black') ? 'Black' : 'White';
-  if (s.status === 'aborted') {
-    if (s.reason === 'not_joined') return 'aborted, the opponent never joined';
-    return s.reason?.endsWith('_aborted') ? `aborted by ${who}` : `aborted, ${who} made no first move`;
-  }
-  if (s.status === 'resigned') return `${who} resigned`;
-  if (s.status === 'timeout') return `${who} ran out of time`;
-  return REASON_TEXT[s.reason] || s.status;
+  return endText(s.status, s.reason);
 }
 
 function remoteStatus() {
@@ -1801,7 +1793,7 @@ function remoteStatus() {
     const time = s.joined_at == null ? ' · waiting for the opponent to join' : s.ply < 2 ? ` · first move within ${left}` : !s.clock ? ` · ${left} left` : '';
     t = `${who}${s.in_check ? ' — check!' : ''}${time}`;
   } else if (s.status === 'aborted') {
-    t = `Game ${remoteEndText(s)}`;
+    t = `Game ${remoteEndText(s).replace(/^Aborted/, 'aborted')}`;
   } else {
     t = `${RESULT_TEXT[s.result] || s.result} — ${remoteEndText(s)}`;
   }

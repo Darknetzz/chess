@@ -4,7 +4,7 @@
 import { api } from './api.js';
 import { botApi, netStore, gameLink } from './botgame.js';
 import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
-import { esc } from './util.js';
+import { esc, endText } from './util.js';
 import { setButton } from './icons.js';
 
 const LADDERS = [
@@ -119,7 +119,7 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
       const res = g.result === '1-0' ? '1–0' : g.result === '0-1' ? '0–1' : g.result === '1/2-1/2' ? '½–½' : '*';
       return `<div class="game-row">
         <div class="game-info"><div class="game-players">${vs(g)}<span class="badge r${esc(g.result.replace(/\D/g, ''))}">${res}</span></div>
-          <div class="game-sub muted">${esc(String(g.status).replace(/_/g, ' '))}${casual(g)} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
+          <div class="game-sub muted">${esc(endText(g.status, g.reason))}${casual(g)} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
         <div class="game-actions"><a class="btn" href="${esc(gameLink(g.game_id))}">View</a></div>
       </div>`;
     }).join(''));

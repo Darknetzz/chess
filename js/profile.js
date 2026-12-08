@@ -4,7 +4,7 @@
 import { api } from './api.js';
 import { botApi } from './botgame.js';
 import { avatarHtml, playerHtml, noteAvatar, kindOfName } from './avatar.js';
-import { esc, USERNAME_RE } from './util.js';
+import { esc, endText, USERNAME_RE } from './util.js';
 
 const PX = 192; // stored picture size
 const MAX_BYTES = 60_000; // the server takes up to 64 KiB
@@ -106,7 +106,7 @@ export function initProfile({ onAvatarChange }) {
       return `<div class="game-row">
         <div class="game-info"><div class="game-players"><span class="badge o-${esc(g.outcome)}">${OUTCOME[g.outcome] || esc(g.outcome)}</span>
           <span class="muted">as ${esc(g.color)} vs</span> ${playerHtml(opp)}</div>
-          <div class="game-sub muted">${esc(date)} · ${esc(String(g.status).replace(/_/g, ' '))}${g.rated ? ' · Ranked' : ' · Casual'}</div></div>
+          <div class="game-sub muted">${esc(date)} · ${esc(endText(g.status, g.reason))}${g.rated ? ' · Ranked' : ' · Casual'}</div></div>
         <div class="game-actions"><a class="btn" href="?game=${encodeURIComponent(g.game_id)}">View</a></div>
       </div>`;
     }).join(''));
