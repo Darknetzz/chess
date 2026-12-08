@@ -91,6 +91,15 @@
           <div class="copy-row"><input id="net-bot-token" readonly><button type="button" data-copy="#net-bot-token" title="Copy"><i data-icon="copy"></i></button></div>
           <div class="copy-row"><input id="net-bot-cmd" readonly><button type="button" data-copy="#net-bot-cmd" title="Copy"><i data-icon="copy"></i></button></div>
         </div>
+        <div class="net-share" id="net-recover" hidden>
+          <span class="net-label">Lost token? Issue a new one for a side of this game (e.g. an agent whose chat ended). The old token stops working.</span>
+          <div class="copy-row" id="net-recover-btns"></div>
+          <div class="net-share" id="net-recover-out" hidden>
+            <span class="net-label">New token for <b id="net-recover-side"></b>, and a link that plays it</span>
+            <div class="copy-row"><input id="net-recover-token" readonly><button type="button" data-copy="#net-recover-token" title="Copy"><i data-icon="copy"></i></button></div>
+            <div class="copy-row"><input id="net-recover-url" readonly><button type="button" data-copy="#net-recover-url" title="Copy"><i data-icon="copy"></i></button></div>
+          </div>
+        </div>
         <div class="net-share">
           <span class="net-label">Spectator link (read-only)</span>
           <div class="copy-row"><input id="net-watch-url" readonly><button type="button" data-copy="#net-watch-url" title="Copy"><i data-icon="copy"></i></button></div>
@@ -353,7 +362,7 @@
 
   <dialog id="apikey-modal" class="apikey-dialog">
     <h2><i data-icon="key-round"></i>API key</h2>
-    <p class="muted">Read-only access to <b>My games</b> for the chess MCP server (<code>list_library_games</code>, <code>create_game</code> with <code>library_game_id</code>). It can't change anything. Shown once; creating a new key replaces the old one.</p>
+    <p class="muted">Read-only access to <b>My games</b> for the chess MCP server (<code>list_library_games</code>, <code>create_game</code> with <code>library_game_id</code>). It can't change your saved games, but it does name your account: an agent using it can get new tokens (<code>recover_token</code>) for games it created with it. Shown once; creating a new key replaces the old one.</p>
     <p id="apikey-state"></p>
     <div class="copy-row" id="apikey-row" hidden><input id="apikey-value" readonly><button type="button" data-copy="#apikey-value" title="Copy"><i data-icon="copy"></i></button></div>
     <p id="apikey-error" class="modal-error"></p>

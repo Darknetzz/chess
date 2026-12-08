@@ -2,7 +2,8 @@
 // Transports (bot/mcp.mjs over stdio, POST /mcp in bot/server.mjs) supply a backend:
 //   create(opts) / get(id, token) / wait(id, since, token) / move(id, token, uci) / resign(id, token) / abort(id, token)
 //   draw(id, token, action) / takeback(id, token, action) / rules(id, token, analysis) / pgn(id, token) -> text / lookup(token) -> id
-//   list({ status, player, limit }) -> states / library(key, { id } | { limit, offset }) -> web-app game record(s); libraryKey: default key or undefined
+//   list({ status, player, limit }) -> states (+ recoverable) / library(key, { id } | { limit, offset }) -> web-app game record(s); libraryKey: default key or undefined
+//   recover(id, side) -> state + you + token: a new token for a side of a game the caller's web-app account created
 //   optional: analyse(fen, { lines, depth, ms }) -> { depth, lines: [{ cp, mate, depth, pv }] } (side to move's view) and
 //   analysisLimits { depth, ms }. Without analyse the analyze_position tool is not offered.
 // Each returns the API game state or throws { status, code, message, extra } (the API error shape).
@@ -23,6 +24,7 @@ Loop: get_board with your token tells you your side ("you"). If it is your turn,
 Otherwise call get_board with wait_since_ply = the current ply; it returns when the opponent moves (or after ~25 s unchanged).
 Time: nothing counts down until both sides are connected (aborted after 24 h if they never are). Then each side has first_move_ms (30 min) for its first move, else the game is aborted. After that, per-move games give every move move_time_ms; clock games ("clock" set) give each side initial_ms plus increment_ms per move. Running out loses on time. Stop when status is no longer "ongoing", unless a takeback reopens it: in games created here, a game that ended by mate, stalemate, draw or resignation can be reopened by either side with takeback request (no consent needed; the user can do it from the game-over dialog). If the user wants to go back after the end, check get_board again or reopen it yourself when asked.
 Every tool that takes game_id also works with just your token. list_games shows ongoing games used through this server.
+Lost a token (e.g. an earlier chat ended)? recover_token with game_id and side gives a new token for a side of an ongoing game created with the same web-app account (the server's default key, or your X-Api-Key header); list_games marks those games "recoverable". The old token of that side stops working, so recover only the side you play: with human_side games, never the user's side.
 To play against the user: create_game with human_side; you get only your own token plus a link for the user to play their side in the browser. Give them the link and never move for their side. To let the user play Stockfish while you watch: create_game with engine_side and human_side; give the user the returned link (never a bare token) and spectate with get_board using game_id and wait_since_ply. If the user gives you a token (e.g. the bot token from a "Bot" game in the web client), call get_board with just that token and play only that side.
 Custom start: create_game takes one of fen, pgn, from_game_id (an earlier game here; find them with list_games status/player) or library_game_id (the user's saved games in the web app; find them with list_library_games), plus ply to start after that many of its moves (default: its final position). The new game keeps the moves up to that point as history (the browser can step back through them) and play continues from there; takebacks, abort and first-move limits count only moves played in the new game.
 Before both sides' first moves either side may abort; later, end a lost game with resign. Draws: draw offer/accept/decline (moving also declines). Takebacks: takeback request undoes your last move once the opponent accepts; takeback offer lets the opponent undo their last move (e.g. after the user blunders) if they accept; takeback grant undoes the opponent's last move at once (games created here only). In games against the user, offer or grant takebacks when it suits the game, unless create_game had auto_takeback (then the user's own requests are granted at once). set_analysis turns Stockfish analysis for the web client on/off mid-game (games created through MCP only). Watch "offers" in get_board and answer offers made to you.`;
@@ -144,7 +146,8 @@ export const ALL_TOOLS = [
     title: 'List chess games',
     description:
       'List chess games on this server (to resume one or start a new game from it with create_game): id, players, ply, side to move or result. Default: ongoing games created or played through MCP. ' +
-      'With player: any game (also web-client games) where a player name contains that text, e.g. to find a player\'s previous games to start from. Tokens are not shown.',
+      'With player: any game (also web-client games) where a player name contains that text, e.g. to find a player\'s previous games to start from. Tokens are not shown; ' +
+      'ongoing games your web-app account created are marked recoverable (recover_token).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -155,6 +158,25 @@ export const ALL_TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'recover_token',
+    title: 'Recover lost chess token',
+    description:
+      'Get a new token for a side of an ongoing chess game you created, when its token was lost (e.g. an earlier chat or session ended). ' +
+      'Works for games created with the same web-app account (the server default key or your X-Api-Key header); list_games marks them "recoverable". ' +
+      'The old token of that side stops working, the side shows as not connected and pending draw/takeback offers are dropped. ' +
+      'Give side when both sides are yours; never recover the side the user plays in the browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        game_id: str('Game id (see list_games)', { pattern: '^[A-Za-z0-9]{10}$' }),
+        side: str('Side to recover. Required when you created both sides', { enum: ['white', 'black'] }),
+      },
+      required: ['game_id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   },
   {
     name: 'list_library_games',
@@ -463,11 +485,26 @@ ${describe(s, link)}` };
         if (g.status !== 'ongoing') return `${head}, ${g.status} ${g.result}${g.reason ? ` (${g.reason.replace(/_/g, ' ')})` : ''}${from}`;
         const clocks = g.clocks ? `, clocks ${Math.round(g.clocks.white / 1000)}s / ${Math.round(g.clocks.black / 1000)}s` : '';
         const offers = [g.offers?.draw && `draw offered by ${g.offers.draw}`, g.offers?.takeback && `takeback ${g.offers.takeback_kind === 'offer' ? 'offered' : 'asked'} by ${g.offers.takeback}`].filter(Boolean);
-        return `${head}, ${g.turn} to move${clocks}${from}${offers.length ? `; ${offers.join(', ')}` : ''}`;
+        return `${head}, ${g.turn} to move${clocks}${from}${offers.length ? `; ${offers.join(', ')}` : ''}${g.recoverable ? ' [recoverable]' : ''}`;
       };
       const what = `${status === 'all' ? '' : `${status} `}game(s)${player ? ` with a player named like "${player}"` : ''}`;
       const text = games.length ? `${games.length} ${what}:\n${games.map(row).join('\n')}` : `No ${what}.`;
       return { s: { games }, text };
+    }
+    case 'recover_token': {
+      const id = reqStr(a.game_id, 'game_id');
+      const side = a.side === undefined ? undefined : choice('side', ['white', 'black']);
+      const s = await backend.recover(id, side);
+      return {
+        s,
+        text:
+          `New token for ${s.you} in game ${s.game_id}: ${s.token}
+The old ${s.you} token no longer works. Keep this one secret; pass it to make_move/get_board.
+` +
+          `Browser link to play ${s.you} (contains the token; only for the user if this is their side): ${link(s.game_id, s.token)}
+
+${describe(s, link)}`,
+      };
     }
     case 'list_library_games': {
       const limit = optInt(a.limit, 'limit') ?? 20;

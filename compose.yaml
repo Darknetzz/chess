@@ -34,6 +34,8 @@ services:
       # MCP library tools (the user's saved games in the web app): default API key, and where the web app is reached
       MCP_LIBRARY_KEY: "${CHESS_MCP_LIBRARY_KEY:-}"
       LIBRARY_API_URL: "${CHESS_LIBRARY_API_URL:-http://chess}"
+      # web-app usernames that may issue new tokens for any ongoing game (recover_token, Show token)
+      ADMIN_USERS: "${CHESS_ADMIN_USERS:-}"
     volumes:
       - bot-data:/data
     restart: unless-stopped
