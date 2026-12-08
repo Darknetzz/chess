@@ -44,6 +44,18 @@ export const store = {
     return all;
   },
 
+  /**
+   * Unfinished local games (Stockfish with free takebacks, analysis board), newest first.
+   * Reads only the newest page of an account's games: the menu asks for this every few seconds.
+   */
+  async unfinished(limit = 10) {
+    const list = this.remote() ? (await api.listGames(0, 100)).games : readLocal();
+    return list
+      .filter((g) => g.result === '*' && (g.mode === 'bot' || g.mode === 'free') && g.moves?.length)
+      .sort(sortNewest)
+      .slice(0, limit);
+  },
+
   /** Create (no id) or update a game; returns the stored record. */
   async save(game) {
     const { id, ...data } = game;

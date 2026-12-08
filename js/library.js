@@ -36,10 +36,14 @@ export function initLibrary({ onReplay, onDeleted, currentId, beforeOpen }) {
           const date = g.createdAt ? new Date(g.createdAt * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
           const n = Math.ceil(g.moves.length / 2);
           const sub = [g.title, g.termination, `${n} move${n === 1 ? '' : 's'}`].filter(Boolean).map(esc).join(' · ');
+          // A saved game without a result is only "in progress" while it is on the board; the rest were left unfinished.
+          const open = g.result === '*' && g.id !== cur;
+          const resultText = open ? 'unfinished' : RESULT_TEXT[g.result] || esc(g.result);
+          const resultTip = open ? ' title="Never finished. Resume it from the main menu, or Replay to the last move and continue."' : '';
           return `<div class="game-row${g.id === cur ? ' current' : ''}" data-i="${i}">
             <div class="game-info">
               <div class="game-players">${side(g.white, g.whiteUser)} <span class="muted">vs</span> ${side(g.black, g.blackUser)}
-                <span class="badge r${esc(g.result).replace(/[^0-9a-z]/gi, '')}">${RESULT_TEXT[g.result] || esc(g.result)}</span>
+                <span class="badge r${esc(g.result).replace(/[^0-9a-z]/gi, '')}"${resultTip}>${resultText}</span>
                 ${g.assisted ? '<span class="badge" title="Stockfish analysis was used">hints</span>' : ''}
                 ${g.id === cur ? '<span class="badge">current</span>' : ''}</div>
               <div class="game-sub muted">${esc(date)} · ${sub}</div>

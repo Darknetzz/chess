@@ -1,9 +1,9 @@
-// Main menu: a landing screen over the board with the main actions, your rating, your ongoing online games,
+// Main menu: a landing screen over the board with the main actions, your rating, your ongoing online games and unfinished local ones,
 // the leaderboard (overall / vs players / vs Stockfish), games being played right now and the latest results.
 /* global $ */
 import { api } from './api.js';
 import { botApi, netStore, gameLink } from './botgame.js';
-import { avatarHtml, playerHtml } from './avatar.js';
+import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
 import { esc } from './util.js';
 import { setButton } from './icons.js';
 
@@ -30,13 +30,16 @@ function ago(ms) {
 /**
  * @param {object} opts
  *   canContinue()  -> true when there is a game on the board worth going back to
+ *   unfinished()   -> unfinished local games (saved records), not the one on the board
+ *   onResume(rec)  -> put one of those back on the board
  *   onNewGame(), onLibrary(), onSettings(), onLogin()
  */
-export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogin }) {
+export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibrary, onSettings, onLogin }) {
   const $menu = $('#menu');
   let ladder = 'overall';
   let timer = null;
   let seq = 0; // drops answers of an older refresh
+  let locals = []; // unfinished local games on display
 
   const isOpen = () => !$menu.prop('hidden');
 
@@ -65,9 +68,16 @@ export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogi
   /** " · Casual" for games that are not ranked (ranked is the default, so it goes unsaid). */
   const casual = (g) => (g.rated === false ? ' · Casual' : '');
 
-  function renderMine(games) {
-    $('#menu-mine-box').prop('hidden', !games?.length);
-    if (!games?.length) return $('#menu-mine').html('');
+  function renderMine(games, local) {
+    games = games || [];
+    locals = local || [];
+    $('#menu-mine-box').prop('hidden', !games.length && !locals.length);
+    const side = (name, user) => playerHtml({ name: name || '?', user: user || null, kind: kindOfName(name) });
+    const localRows = locals.map((g, i) => `<div class="game-row">
+        <div class="game-info"><div class="game-players">${side(g.white, g.whiteUser)} <span class="muted">vs</span> ${side(g.black, g.blackUser)}</div>
+          <div class="game-sub muted">${g.mode === 'free' ? 'Analysis board' : 'Local game'} · ${esc(moveNo(g.moves.length))} · ${esc(ago((g.updatedAt || g.createdAt) * 1000))}</div></div>
+        <div class="game-actions"><button type="button" data-resume="${i}">Resume</button></div>
+      </div>`);
     $('#menu-mine').html(games.map((g) => {
       const turn = g.turn === g.you;
       return `<div class="game-row">
@@ -75,7 +85,7 @@ export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogi
           <div class="game-sub muted">You play ${esc(g.you)} · ${esc(tc(g))}${casual(g)} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
         <div class="game-actions"><a class="btn" href="?game=${encodeURIComponent(g.game_id)}">Resume</a></div>
       </div>`;
-    }).join(''));
+    }).concat(localRows).join(''));
   }
 
   function renderBoard(data) {
@@ -127,16 +137,17 @@ export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogi
     const tokens = netStore.tokens();
     if (user) renderMe(null);
     else renderMe();
-    const [stats, mineR, liveR, recentR] = await Promise.all([
+    const [stats, mineR, localR, liveR, recentR] = await Promise.all([
       user ? botApi.stats(user).catch(() => undefined) : Promise.resolve(),
       tokens.length ? botApi.mine(tokens).catch(() => null) : Promise.resolve(null),
+      unfinished().catch(() => []),
       botApi.live().catch(() => null),
       botApi.recent().catch(() => null),
       loadBoard(),
     ]);
     if (!isOpen()) return;
     if (user && api.user?.username === user) renderMe(stats);
-    renderMine(mineR?.games);
+    renderMine(mineR?.games, localR);
     renderLive(liveR);
     renderRecent(recentR);
   }
@@ -163,6 +174,12 @@ export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogi
   $('#menu-continue').on('click', close);
   $('#menu-new').on('click', () => (close(), onNewGame()));
   $('#menu-games').on('click', () => onLibrary());
+  $('#menu-mine').on('click', 'button[data-resume]', (e) => {
+    const rec = locals[Number(e.currentTarget.dataset.resume)];
+    if (!rec) return;
+    close();
+    onResume(rec);
+  });
   $('#menu-settings').on('click', () => onSettings());
   $menu.on('click', '.menu-login', () => onLogin());
   $('#menu-tabs').on('click', 'button', (e) => {

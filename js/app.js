@@ -593,6 +593,7 @@ function continueFromHere() {
   if (resume) {
     startNewIdentity(rec.id, rec.createdAt);
     if (rec.mode === 'bot') Object.assign(state.settings, { mode: 'bot', side: rec.humanColor, level: rec.botLevel ?? state.settings.level });
+    else if (rec.mode === 'free') state.settings.mode = 'free';
   } else {
     startNewIdentity();
   }
@@ -602,6 +603,26 @@ function continueFromHere() {
   saveSettings();
   update();
   maybeBotMove();
+}
+
+const RESUME_KEY = 'chess-resume';
+/** Put an unfinished local game (a saved record) back on the board at its last move, to play on. */
+async function resumeLocal(rec) {
+  if (remote) {
+    // An online game is on the board: open the plain board, which picks the record up once the store is known.
+    try {
+      sessionStorage.setItem(RESUME_KEY, JSON.stringify(rec));
+    } catch {
+      return alertDialog('Could not open that game here. Open it from My games instead.');
+    }
+    return location.assign(`${location.pathname}#resume`);
+  }
+  if (!(await confirmIf(inProgress() && rec.id !== state.gameId, 'Abandon the current game and resume this one? (It stays in My games.)'))) return;
+  menu.close();
+  enterReplay(rec);
+  if (!state.replay) return; // corrupt record: enterReplay said so
+  state.ply = state.history.length;
+  continueFromHere();
 }
 
 function stopAutoplay() {
@@ -1053,6 +1074,9 @@ const library = initLibrary({
 // ---- Main menu ----------------------------------------------------------------
 const menu = initMenu({
   canContinue: () => !!remote || state.history.length > 0,
+  unfinished: () => (storeReady ? store.unfinished(10) : Promise.resolve([]))
+    .then((list) => list.filter((r) => remote || r.id !== state.gameId)),
+  onResume: (rec) => resumeLocal(rec),
   onNewGame: () => askNewGame(),
   onLibrary: () => library.open(),
   onSettings: () => settingsUi.open(),
@@ -2062,6 +2086,18 @@ engine.init().catch((err) => {
   engineError = null; // only surfaced when the bot is actually needed
 });
 
+// #resume: an unfinished local game picked in the menu while an online game was open (see resumeLocal).
+let resumeAfterInit = null;
+if (!remote && location.hash === '#resume') {
+  history.replaceState(null, '', location.pathname);
+  try {
+    resumeAfterInit = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null');
+    sessionStorage.removeItem(RESUME_KEY);
+  } catch {
+    /* none: the board as it was */
+  }
+}
+
 api.init().then((user) => {
   // A stored id only makes sense in the store it came from.
   if (state.gameId !== null && (typeof state.gameId === 'number') !== !!user) state.gameId = null;
@@ -2082,11 +2118,12 @@ api.init().then((user) => {
   const player = new URLSearchParams(location.search).get('player');
   if (player && USERNAME_RE.test(player) && api.available) profile.open(player);
   if (menu.isOpen()) menu.refresh(); // now with the account
+  if (resumeAfterInit) resumeLocal(resumeAfterInit);
 }).finally(() => {
   if (!remote) hideLoader(); // account settings (board theme etc.) applied first
 });
 // The main menu greets a plain visit; game, profile and local-game links go straight to the board.
-if (!remote && !location.hash && !new URLSearchParams(location.search).has('player')) menu.open();
+if (!remote && !location.hash && !resumeAfterInit && !new URLSearchParams(location.search).has('player')) menu.open();
 if (remote) remoteStart(); // hides the loader once the game is fetched
 else if (location.hash === '#analysis' || location.hash === '#stockfish') {
   // A local game (analysis board / Stockfish with free undo) chosen while in an online game: fresh local board.
