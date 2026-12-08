@@ -15,6 +15,7 @@ const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
 export const SUPPORTED = [MODERN, ...LEGACY];
 export const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 export const E = { parse: -32700, invalid: -32600, method: -32601, params: -32602, internal: -32603, headerMismatch: -32020, version: -32022 };
+const MCP_DEFAULT_MOVE_MS = 600_000;
 const CACHE = { ttlMs: 3_600_000, cacheScope: 'public' };
 
 const BASE_INSTRUCTIONS = `Chess games refereed by a server. create_game returns a game_id and one secret token per side you control.
@@ -59,7 +60,7 @@ export const ALL_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        move_time_ms: int('Time limit per move in ms (1000 to 86400000). Default: server setting, usually 30000', 1000, 86_400_000),
+        move_time_ms: int('Time limit per move in ms (1000 to 86400000). Default 600000 (10 min) unless a clock is set', 1000, 86_400_000),
         clock_initial_ms: int('Chess clock: time per side in ms (15000 to 10800000). Not with move_time_ms', 15_000, 10_800_000),
         clock_increment_ms: int('Chess clock: time added after each move in ms (0 to 180000), only with clock_initial_ms', 0, 180_000),
         premoves: { type: 'boolean', description: 'Allow players to queue moves (premoves) in the web client. Default true' },
@@ -335,6 +336,8 @@ async function callTool(backend, name, a = {}, link) {
       if (optInt(a.clock_initial_ms, 'clock_initial_ms') !== undefined) {
         opts.clock = { initial_ms: a.clock_initial_ms, increment_ms: optInt(a.clock_increment_ms, 'clock_increment_ms') ?? 0 };
       } else if (a.clock_increment_ms !== undefined) fail('"clock_increment_ms" needs "clock_initial_ms"');
+      // Agents are slow movers: default to 10 min per move instead of the API's 30 s.
+      if (!opts.clock && opts.move_time_ms === undefined) opts.move_time_ms = MCP_DEFAULT_MOVE_MS;
       if (a.premoves !== undefined) {
         if (typeof a.premoves !== 'boolean') fail('"premoves" must be a boolean');
         opts.premoves = a.premoves;
