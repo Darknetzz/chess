@@ -152,7 +152,15 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
     renderRecent(recentR);
   }
 
+  // While the menu covers an online game the address bar shows the plain home URL, so a reload stays on the menu
+  // (the game is still under "My games"); going back to the board puts the game link back.
+  let gameUrl = null;
+
   function open() {
+    if (new URLSearchParams(location.search).has('game')) {
+      gameUrl = location.pathname + location.search;
+      history.replaceState(null, '', location.pathname);
+    }
     setButton($('#menu-continue'), null, canContinue() ? 'Continue game' : 'Go to the board');
     $menu.prop('hidden', false);
     document.body.classList.add('menu-open');
@@ -164,6 +172,8 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
   }
 
   function close() {
+    if (gameUrl) history.replaceState(null, '', gameUrl);
+    gameUrl = null;
     $menu.prop('hidden', true);
     document.body.classList.remove('menu-open');
     $('#menu-btn').attr('aria-pressed', 'false');
