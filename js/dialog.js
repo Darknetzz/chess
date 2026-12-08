@@ -44,6 +44,26 @@ function open(text, { ok = 'OK', cancel = 'Cancel' } = {}) {
   });
 }
 
+// A click outside the topmost open dialog dismisses it like Esc: a cancelable 'cancel' event first,
+// so dialogs that must be answered (preventDefault) stay open. Press and release must both be outside,
+// so a text selection dragged out of the dialog doesn't close it.
+const topDialog = () => [...document.querySelectorAll('dialog[open]')].pop();
+const outside = (d, e) => {
+  const r = d.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+};
+let pressed = null;
+document.addEventListener('pointerdown', (e) => {
+  const d = topDialog();
+  pressed = d && e.isPrimary && e.button === 0 && outside(d, e) ? d : null;
+}, true);
+document.addEventListener('click', (e) => {
+  const d = pressed;
+  pressed = null;
+  if (!d || !d.open || d !== topDialog() || !outside(d, e)) return;
+  if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close();
+}, true);
+
 /** Resolves true on OK, false on Cancel / Esc. */
 export const confirmDialog = (text, labels) => open(text, labels);
 
