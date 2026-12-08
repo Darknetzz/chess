@@ -174,7 +174,7 @@
               <button type="button" role="tab" data-ladder="stockfish" aria-selected="false">vs Stockfish</button>
             </div>
             <div id="menu-board" class="menu-board"></div>
-            <p class="muted profile-note">Elo ratings (start 1200, K 32) from online games played while logged in. Games with Stockfish help, against guests or bots, aborted games and games against yourself are not rated. Stockfish counts as 1000 at level 0 up to 3000 at level 20.</p>
+            <p class="muted profile-note">Elo ratings (start 1200, K 32) from online games played while logged in. Casual games, games with Stockfish help or from a custom position, against guests or bots, aborted games and games against yourself are not rated. Stockfish counts as 1000 at level 0 up to 3000 at level 20.</p>
           </div>
           <div class="home-card">
             <h2><i data-icon="history"></i>Latest results</h2>
@@ -254,6 +254,13 @@
         <label class="ng-online check"><input type="checkbox" id="ng-premoves"> Allow premoves (queue moves during the opponent's turn)</label>
         <label class="engine-mode"><span class="ttl" id="ng-engine-ttl">Stockfish help</span><select id="ng-engine"></select></label>
         <p class="muted">Eval bar: winning chances. Full analysis: best move + evaluation. Either marks the game as assisted.</p>
+        <label class="ng-online"><span class="ttl"><i data-icon="trophy"></i>Game type</span>
+          <select id="ng-rated">
+            <option value="ranked">Ranked (counts toward your rating)</option>
+            <option value="casual">Casual (recorded, not rated)</option>
+          </select>
+        </label>
+        <p class="ng-online muted" id="ng-rated-note"></p>
         <label class="ng-online ng-move"><span class="ttl"><i data-icon="hourglass"></i>Time per move (running out loses)</span>
           <select id="ng-time">
             <option value="30000">30 seconds</option>

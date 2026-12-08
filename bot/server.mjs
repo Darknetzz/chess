@@ -176,16 +176,26 @@ if (db.prepare('PRAGMA user_version').get().user_version < 10) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 11) {
+  // rated: 1 = ranked (counts toward Elo), 0 = casual. Stockfish help or a custom start position makes a game casual.
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN rated INTEGER NOT NULL DEFAULT 1;
+    UPDATE games SET rated = 0 WHERE analysis = 1 OR eval_bar = 1 OR start_fen IS NOT NULL;
+    PRAGMA user_version = 11;
+    COMMIT;
+  `);
+}
 const q = {
   insert: db.prepare(`INSERT INTO games (id, created_at, white_hash, black_hash, move_time_ms, deadline_at, white_name, black_name, engine_side, engine_level,
-    clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side, rated)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   get: db.prepare('SELECT * FROM games WHERE id = ?'),
   ongoing: db.prepare(`SELECT * FROM games WHERE status = 'ongoing'`),
   save: db.prepare(`UPDATE games SET moves = ?, status = ?, result = ?, reason = ?, last_move_at = ?, deadline_at = ?, white_ms = ?, black_ms = ?, joined_at = ?,
     draw_offer = ?, takeback_offer = ?, takeback_kind = ? WHERE id = ?`),
   byHash: db.prepare('SELECT id FROM games WHERE white_hash = ? OR black_hash = ? LIMIT 1'),
-  setAnalysis: db.prepare('UPDATE games SET analysis = ? WHERE id = ?'),
+  setAnalysis: db.prepare('UPDATE games SET analysis = ?, rated = ? WHERE id = ?'),
   markMcp: db.prepare('UPDATE games SET mcp = 1 WHERE id = ? AND mcp = 0'),
   // Game history for MCP list_games: status 'ongoing' | 'over' | 'all'; player = case-insensitive name substring ('' = MCP games only).
   history: db.prepare(`SELECT id FROM games WHERE (:status = 'all' OR (:status = 'ongoing') = (status = 'ongoing'))
@@ -195,14 +205,14 @@ const q = {
   name: { w: db.prepare('UPDATE games SET white_name = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_name = ? WHERE id = ?') },
   user: { w: db.prepare('UPDATE games SET white_user = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_user = ? WHERE id = ?') },
   // Finished games of an account, newest first (profile stats). Aborted games and games against oneself don't count.
-  byUser: db.prepare(`SELECT id, created_at, last_move_at, status, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side
+  byUser: db.prepare(`SELECT id, created_at, last_move_at, status, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated
     FROM games WHERE (white_user = :user OR black_user = :user) AND status NOT IN ('ongoing', 'aborted')
     AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user) ORDER BY created_at DESC`),
-  // Rated games (leaderboard), oldest first: decisive or drawn, an account on at least one side, not against oneself, no Stockfish help.
+  // Rated games (leaderboard), oldest first: ranked, decisive or drawn, an account on at least one side, not against oneself, no Stockfish help.
   rated: db.prepare(`SELECT result, white_name, black_name, white_user, black_user, engine_side, engine_level, client_engine_side
     FROM games WHERE status NOT IN ('ongoing', 'aborted') AND result IN ('1-0', '0-1', '1/2-1/2')
     AND (white_user IS NOT NULL OR black_user IS NOT NULL) AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user)
-    AND analysis = 0 AND eval_bar = 0 ORDER BY COALESCE(last_move_at, created_at), created_at`),
+    AND rated = 1 AND analysis = 0 AND eval_bar = 0 ORDER BY COALESCE(last_move_at, created_at), created_at`),
   // Latest finished games with at least one move per side (menu: recent results).
   recent: db.prepare(`SELECT * FROM games WHERE status NOT IN ('ongoing', 'aborted') AND instr(moves, ' ') > 0
     ORDER BY COALESCE(last_move_at, created_at) DESC LIMIT ?`),
@@ -463,6 +473,7 @@ function state(g) {
     premoves: r.premoves !== 0,
     eval_bar: r.eval_bar === 1,
     analysis: r.analysis === 1,
+    rated: r.rated === 1, // ranked: counts toward Elo (when both sides are accounts, or an account vs Stockfish)
     rules_changeable: r.agent === 1,
     agent: r.agent === 1, // created by an MCP agent: a finished game (not on time/abort) can be reopened by a takeback request
     server_now: Date.now(),
@@ -693,7 +704,7 @@ function claim(g, body, user) {
 function stats(user) {
   if (typeof user !== 'string' || !USER_RE.test(user)) throw err(400, 'invalid_user', '"user" must be an account username');
   const blank = () => ({ games: 0, wins: 0, draws: 0, losses: 0 });
-  const out = { user, total: blank(), players: blank(), stockfish: blank(), others: blank(), white: blank(), black: blank(), recent: [] };
+  const out = { user, total: blank(), ranked: blank(), casual: blank(), players: blank(), stockfish: blank(), others: blank(), white: blank(), black: blank(), recent: [] };
   const lower = user.toLowerCase();
   for (const r of q.byUser.all({ user })) {
     const me = (r.white_user || '').toLowerCase() === lower ? 'w' : 'b';
@@ -701,13 +712,15 @@ function stats(user) {
     const oppUser = r[`${SIDE[opp]}_user`];
     const kind = r.engine_side === opp || r.client_engine_side === opp ? 'stockfish' : oppUser ? 'players' : 'others';
     const res = r.result === '1/2-1/2' ? 'draws' : (r.result === '1-0') === (me === 'w') ? 'wins' : 'losses';
-    for (const k of ['total', kind, SIDE[me]]) {
+    // Ranked = counted on a ladder (see ratings()): a ranked game against Stockfish or another account.
+    const ranked = r.rated === 1 && kind !== 'others';
+    for (const k of ['total', ranked ? 'ranked' : 'casual', kind, SIDE[me]]) {
       out[k].games++;
       out[k][res]++;
     }
     if (out.recent.length < 10) {
       out.recent.push({
-        game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, result: r.result, kind,
+        game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, result: r.result, kind, rated: ranked,
         opponent: { name: r[`${SIDE[opp]}_name`] || null, user: oppUser || null },
       });
     }
@@ -725,7 +738,8 @@ function stats(user) {
 //   players   = games between two accounts (both ratings move);
 //   stockfish = games against Stockfish, which has a fixed rating per level;
 //   overall   = both of those together.
-// Games against guests and bots are not rated (anyone can play themselves in a second browser).
+// Games against guests and bots are not rated (anyone can play themselves in a second browser), nor are casual games
+// (chosen at creation, or forced by Stockfish help or a custom start position).
 const ELO_START = 1200;
 const ELO_K = 32;
 const RATINGS_TTL_MS = 15_000;
@@ -816,6 +830,7 @@ function brief(row, chess = null) {
     }])),
     clock: isClock(row) ? { initial_ms: row.clock_ms, increment_ms: row.increment_ms } : null,
     move_time_ms: row.move_time_ms,
+    rated: row.rated === 1,
     created_at: row.created_at,
     last_move_at: row.last_move_at,
   };
@@ -894,6 +909,7 @@ function create(body, req, user = null) {
   if (body.eval_bar != null && typeof body.eval_bar !== 'boolean') throw err(400, 'invalid_eval_bar', '"eval_bar" must be true or false');
   if (body.analysis != null && typeof body.analysis !== 'boolean') throw err(400, 'invalid_analysis', '"analysis" must be true or false');
   if (body.agent != null && typeof body.agent !== 'boolean') throw err(400, 'invalid_agent', '"agent" must be true or false');
+  if (body.rated != null && typeof body.rated !== 'boolean') throw err(400, 'invalid_rated', '"rated" must be true (ranked) or false (casual)');
   const autoTb = body.auto_takeback == null ? null : { white: 'w', black: 'b', both: 'both' }[body.auto_takeback];
   if (body.auto_takeback != null && !autoTb) throw err(400, 'invalid_auto_takeback', '"auto_takeback" must be "white", "black" or "both"');
   // Browser games: "me" = the side the creator plays (bound to their account when logged in), "client_engine_side" = their browser's Stockfish.
@@ -905,6 +921,8 @@ function create(body, req, user = null) {
   const users = { w: null, b: null };
   if (user && mine && mine !== engine?.side) users[mine] = user;
   const start = startPosition(body);
+  // Ranked unless asked otherwise; Stockfish help or a custom start position always makes it casual.
+  const rated = body.rated !== false && body.eval_bar !== true && body.analysis !== true && start.fen == null;
   rateLimit(clientIp(req));
   const tokens = { white: randomBytes(32).toString('base64url'), black: randomBytes(32).toString('base64url') };
   const now = Date.now();
@@ -912,7 +930,7 @@ function create(body, req, user = null) {
   do id = newId(); while (q.get.get(id));
   q.insert.run(id, now, hash(tokens.white), hash(tokens.black), ms, now + JOIN_MS, names.white, names.black, engine?.side ?? null, engine?.level ?? null,
     clock?.initial ?? null, clock?.inc ?? null, clock?.initial ?? null, clock?.initial ?? null, body.premoves === false ? 0 : 1, body.eval_bar === true ? 1 : 0, body.analysis === true ? 1 : 0, body.agent === true ? 1 : 0,
-    start.fen, start.source, autoTb, users.w, users.b, SIDE_CODE[body.client_engine_side] ?? null);
+    start.fen, start.source, autoTb, users.w, users.b, SIDE_CODE[body.client_engine_side] ?? null, rated ? 1 : 0);
   const g = load(id);
   const out = { ...state(g) };
   // The server plays the engine side, so its token is never handed out.
@@ -1132,7 +1150,7 @@ function pgn(g, site) {
   const term = r.status === 'ongoing' ? 'unterminated' : r.status === 'timeout' ? 'time forfeit' : r.status === 'aborted' ? 'abandoned'
     : [r.status, r.reason].filter(Boolean).join(' ').replace(/_/g, ' ');
   const headers = [
-    ['Event', `Online game ${r.id}`],
+    ['Event', `${r.rated === 1 ? 'Rated' : 'Casual'} online game ${r.id}`],
     ['Site', site],
     ['Date', date],
     ['White', r.white_name || 'White'],
@@ -1166,7 +1184,8 @@ function rules(g, body) {
   if (g.row.agent !== 1) throw err(409, 'rules_locked', 'Rules can only be changed in games created by an MCP agent');
   if (typeof body.analysis !== 'boolean') throw err(400, 'invalid_analysis', '"analysis" must be true or false');
   g.row.analysis = body.analysis ? 1 : 0;
-  q.setAnalysis.run(g.row.analysis, g.row.id);
+  if (g.row.analysis) g.row.rated = 0; // Stockfish help makes the game casual for good
+  q.setAnalysis.run(g.row.analysis, g.row.rated, g.row.id);
   wake(g);
   return state(g);
 }

@@ -67,6 +67,7 @@ export const DEFAULTS = {
   evalBar: false, // default for the New game dialog's "evaluation bar" (each game keeps its own)
   allowAnalysis: false, // default for the New game dialog's "allow analysis" (online games)
   freeUndo: false, // default for the New game dialog's Stockfish "free undo/redo" (local game, no clock)
+  rated: true, // default for the New game dialog's game type: ranked (true) or casual (online games)
   autoplaySpeed: 1.5,
   // analysis engine (this device)
   engineThreads: 0, // 0 = auto (all cores but one)
@@ -92,7 +93,7 @@ const ENUMS = {
 const RANGES = { level: [0, 20], boardSize: [320, 1200], volume: [0, 100], autoplaySpeed: [0.25, 5], clockMinutes: [0.25, 180], clockIncrement: [0, 180], engineThreads: [0, 256], analysisDepth: [10, 60] };
 
 /** Game-mode keys: kept from the session in progress when account settings load. */
-export const GAME_KEYS = ['mode', 'side', 'level', 'orientation', 'timeControl', 'clockMinutes', 'clockIncrement', 'moveTimeMs', 'premoves', 'evalBar', 'allowAnalysis', 'freeUndo'];
+export const GAME_KEYS = ['mode', 'side', 'level', 'orientation', 'timeControl', 'clockMinutes', 'clockIncrement', 'moveTimeMs', 'premoves', 'evalBar', 'allowAnalysis', 'freeUndo', 'rated'];
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
 /** Keep only known keys with valid values; fill the rest from defaults. */

@@ -57,7 +57,7 @@ const state = {
 let game = new Chess();
 // Stockfish help dropdowns: toolbar + Settings show the current mode, the New game dialog picks the game's rule.
 const engineSelects = ['#engine-mode', '#settings-engine'].map((sel) => engineModeSelect($(sel)[0], (m) => setEngineMode(m)));
-const ngEngine = engineModeSelect($('#ng-engine')[0], () => {});
+const ngEngine = engineModeSelect($('#ng-engine')[0], () => syncNewGameForm());
 // "You play": a king of that colour (Random: half white, half black) in the current piece set.
 const ngSide = enhanceSelect($('#ng-side')[0], (c) => `<span class="pv-side pv-side-${c}">${
   (c === 'random' ? ['w', 'b'] : [c]).map((k) => `<img src="${pieceUrl(k, 'k')}" alt="">`).join('')}</span>`);
@@ -1151,6 +1151,7 @@ function askNewGame() {
   $('#ng-premoves').prop('checked', state.settings.premoves);
   ngEngine.set(modeOf(state.settings.allowAnalysis, state.settings.evalBar));
   $('#ng-undo').prop('checked', state.settings.freeUndo);
+  ngRated = state.settings.rated;
   $('#ng-name').val(myName());
   setNgTab('new');
   syncNewGameForm();
@@ -1172,7 +1173,21 @@ function syncNewGameForm() {
   $('#ng-clock-min, #ng-clock-inc').prop('disabled', !online || tc !== 'custom');
   $('#newgame-form .ng-move').prop('hidden', !online || tc !== 'move');
   $('#newgame-form .ng-clock-note').prop('hidden', !online || tc === 'move');
+  // Ranked or casual: some games can only be casual (the server enforces the first two too).
+  const why = ngEngine.value !== 'off' ? 'Stockfish help is allowed'
+    : ngTab === 'import' ? 'it starts from an imported position'
+      : opp === 'bot' ? 'games against bots are never rated' : '';
+  $('#ng-rated').prop('disabled', !!why).val(why || !ngRated ? 'casual' : 'ranked');
+  $('#ng-rated-note').text(why ? `Casual only: ${why}.`
+    : ngRated ? 'Ranked games count toward your rating when you and your opponent are logged in (or against Stockfish).'
+      : 'Casual games are recorded and shown in your profile, but leave your rating alone.');
 }
+/** The dialog's own ranked/casual choice, kept while a forced "casual" is shown. */
+let ngRated = true;
+$('#ng-rated').on('change', (e) => {
+  ngRated = e.target.value === 'ranked';
+  syncNewGameForm();
+});
 
 /** Time control chosen in the dialog as API create options ({clock} or {move_time_ms}). */
 function dialogTimeControl() {
@@ -1231,10 +1246,11 @@ async function startFromDialog() {
   const allowAnalysis = engineMode === 'full';
   const name = String($('#ng-name').val()).trim();
   const local = ngLocal(opp);
+  const rated = $('#ng-rated').val() === 'ranked';
   changeSettings({
     side: sideSel, level, evalBar, allowAnalysis, analysis: allowAnalysis,
     ...(opp === 'stockfish' ? { freeUndo: local } : {}),
-    ...(local ? {} : { ...tc.patch, premoves: allowPremoves, playerName: name }),
+    ...(local ? {} : { ...tc.patch, premoves: allowPremoves, playerName: name, rated: ngRated }),
   });
   if (local) {
     $('#newgame-modal')[0].close();
@@ -1260,7 +1276,9 @@ async function startFromDialog() {
   try {
     const g = await botApi.create({
       ...tc.opts,
-      ...(start ? { fen: start.startFen, moves: start.moves } : {}),      premoves: allowPremoves,
+      ...(start ? { fen: start.startFen, moves: start.moves } : {}),
+      premoves: allowPremoves,
+      rated,
       eval_bar: evalBar,
       analysis: allowAnalysis,
       [mine]: { name: myName() },
@@ -1329,6 +1347,7 @@ function setNgTab(tab) {
   $('#ng-start .lbl').text(tab === 'join' ? 'Join' : 'Start');
   $('#newgame-form')[0].noValidate = tab === 'join'; // hidden option fields (custom clock) must not block joining
   $('#ng-error').text('');
+  syncNewGameForm();
 }
 $('#newgame-form [role="tab"]').on('click', (e) => {
   setNgTab(e.currentTarget.dataset.tab);
@@ -1542,7 +1561,7 @@ function renderNet() {
   setHtml('#net-players', rows.join(''));
   if (s) {
     const time = s.clock ? `${tcLabel(s.clock)} clock` : `${fmtLeft(s.move_time_ms)} per move`;
-    $('#net-rules').text(`${time} · premoves ${s.premoves === false ? 'off' : 'allowed'} · eval bar ${s.eval_bar ? 'allowed' : 'off'}${remote.analysis || s.analysis ? ' · analysis allowed' : ''}${s.source ? ` · started from ${s.source}` : ''}`);
+    $('#net-rules').text(`${s.rated === false ? 'Casual' : 'Ranked'} · ${time} · premoves ${s.premoves === false ? 'off' : 'allowed'} · eval bar ${s.eval_bar ? 'allowed' : 'off'}${remote.analysis || s.analysis ? ' · analysis allowed' : ''}${s.source ? ` · started from ${s.source}` : ''}`);
   }
   const over = !!s && s.status !== 'ongoing';
   const other = remote.side ? COLOR_NAME[opposite(remote.side)] : '';

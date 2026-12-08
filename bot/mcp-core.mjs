@@ -65,6 +65,7 @@ export const ALL_TOOLS = [
         premoves: { type: 'boolean', description: 'Allow players to queue moves (premoves) in the web client. Default true' },
         eval_bar: { type: 'boolean', description: 'Allow players to show the Stockfish evaluation bar (winning chances) in the web client. Default false' },
         analysis: { type: 'boolean', description: 'Allow players to use full Stockfish analysis (best move + line) in the web client. Default false' },
+        rated: { type: 'boolean', description: "Ranked (true, default: counts toward the user's Elo rating) or casual (false: recorded, but off the leaderboard). Always casual with eval_bar, analysis or a custom start position" },
         auto_takeback: { type: 'boolean', description: "Grant the user's takeback requests at once, without you accepting (the user's side with human_side, else both sides). Default false: you answer requests, and may offer takebacks yourself" },
         white_name: str('Display name for white (max 40 chars)', { maxLength: 40 }),
         black_name: str('Display name for black (max 40 chars)', { maxLength: 40 }),
@@ -302,7 +303,7 @@ export function describe(s, link) {
     : `Move time ${s.move_time_ms} ms`;
   lines.push(`Players: white ${name('white')}, black ${name('black')}. ${time}. Watch: ${link(s.game_id)}`);
   const rule = s.clock ? `clock ${tc(s.clock)}` : `${sec(s.move_time_ms)}s per move`;
-  lines.push(`Rules: ${rule}, premoves ${s.premoves === false ? 'off' : 'allowed'}, eval bar ${s.eval_bar ? 'allowed' : 'off'}, analysis ${s.analysis ? 'allowed' : 'off'} (web client)${s.auto_takeback ? `, takebacks by ${s.auto_takeback} granted at once` : ''}.`);
+  lines.push(`Rules: ${s.rated === false ? 'casual' : 'ranked'}, ${rule}, premoves ${s.premoves === false ? 'off' : 'allowed'}, eval bar ${s.eval_bar ? 'allowed' : 'off'}, analysis ${s.analysis ? 'allowed' : 'off'} (web client)${s.auto_takeback ? `, takebacks by ${s.auto_takeback} granted at once` : ''}.`);
   const o = s.offers || {};
   const tail = (c, verb) => (!s.you ? '' : c === s.you ? ' (yours, waiting for the opponent)' : `: answer with ${verb} accept or decline`);
   if (o.draw) lines.push(`Draw offered by ${o.draw}${tail(o.draw, 'draw')}.`);
@@ -345,6 +346,10 @@ async function callTool(backend, name, a = {}, link) {
       if (a.analysis !== undefined) {
         if (typeof a.analysis !== 'boolean') fail('"analysis" must be a boolean');
         opts.analysis = a.analysis;
+      }
+      if (a.rated !== undefined) {
+        if (typeof a.rated !== 'boolean') fail('"rated" must be a boolean');
+        opts.rated = a.rated;
       }
       if (a.auto_takeback !== undefined && typeof a.auto_takeback !== 'boolean') fail('"auto_takeback" must be a boolean');
       if (optStr(a.white_name, 'white_name')) opts.white = { name: a.white_name };

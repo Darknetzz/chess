@@ -62,6 +62,9 @@ export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogi
       <div class="me-ratings">${cells}</div>`);
   }
 
+  /** " · Casual" for games that are not ranked (ranked is the default, so it goes unsaid). */
+  const casual = (g) => (g.rated === false ? ' · Casual' : '');
+
   function renderMine(games) {
     $('#menu-mine-box').prop('hidden', !games?.length);
     if (!games?.length) return $('#menu-mine').html('');
@@ -69,7 +72,7 @@ export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogi
       const turn = g.turn === g.you;
       return `<div class="game-row">
         <div class="game-info"><div class="game-players">${vs(g)}${turn ? '<span class="badge o-win">Your move</span>' : ''}</div>
-          <div class="game-sub muted">You play ${esc(g.you)} · ${esc(tc(g))} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
+          <div class="game-sub muted">You play ${esc(g.you)} · ${esc(tc(g))}${casual(g)} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
         <div class="game-actions"><a class="btn" href="?game=${encodeURIComponent(g.game_id)}">Resume</a></div>
       </div>`;
     }).join(''));
@@ -94,7 +97,7 @@ export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogi
     if (!data.games.length) return $('#menu-live').html('<p class="muted">No games right now.</p>');
     $('#menu-live').html(data.games.map((g) => `<div class="game-row">
       <div class="game-info"><div class="game-players">${vs(g)}</div>
-        <div class="game-sub muted">${esc(tc(g))} · ${esc(moveNo(g.ply))}</div></div>
+        <div class="game-sub muted">${esc(tc(g))}${casual(g)} · ${esc(moveNo(g.ply))}</div></div>
       <div class="game-actions"><a class="btn" href="${esc(gameLink(g.game_id))}">Watch</a></div>
     </div>`).join(''));
   }
@@ -106,7 +109,7 @@ export function initMenu({ canContinue, onNewGame, onLibrary, onSettings, onLogi
       const res = g.result === '1-0' ? '1–0' : g.result === '0-1' ? '0–1' : g.result === '1/2-1/2' ? '½–½' : '*';
       return `<div class="game-row">
         <div class="game-info"><div class="game-players">${vs(g)}<span class="badge r${esc(g.result.replace(/\D/g, ''))}">${res}</span></div>
-          <div class="game-sub muted">${esc(String(g.status).replace(/_/g, ' '))} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
+          <div class="game-sub muted">${esc(String(g.status).replace(/_/g, ' '))}${casual(g)} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
         <div class="game-actions"><a class="btn" href="${esc(gameLink(g.game_id))}">View</a></div>
       </div>`;
     }).join(''));
