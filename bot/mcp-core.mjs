@@ -24,7 +24,7 @@ Otherwise call get_board with wait_since_ply = the current ply; it returns when 
 Time: nothing counts down until both sides are connected (aborted after 24 h if they never are). Then each side has first_move_ms (30 min) for its first move, else the game is aborted. After that, per-move games give every move move_time_ms; clock games ("clock" set) give each side initial_ms plus increment_ms per move. Running out loses on time. Stop when status is no longer "ongoing", unless a takeback reopens it: in games created here, a game that ended by mate, stalemate, draw or resignation can be reopened by either side with takeback request (no consent needed; the user can do it from the game-over dialog). If the user wants to go back after the end, check get_board again or reopen it yourself when asked.
 Every tool that takes game_id also works with just your token. list_games shows ongoing games used through this server.
 To play against the user: create_game with human_side; you get only your own token plus a link for the user to play their side in the browser. Give them the link and never move for their side. To let the user play Stockfish while you watch: create_game with engine_side and human_side; give the user the returned link (never a bare token) and spectate with get_board using game_id and wait_since_ply. If the user gives you a token (e.g. the bot token from a "Bot" game in the web client), call get_board with just that token and play only that side.
-Custom start: create_game takes one of fen, pgn, from_game_id (an earlier game here; find them with list_games status/player) or library_game_id (the user's saved games in the web app; find them with list_library_games), plus ply to start after that many of its moves (default: its final position). The new game's move list starts empty at that position.
+Custom start: create_game takes one of fen, pgn, from_game_id (an earlier game here; find them with list_games status/player) or library_game_id (the user's saved games in the web app; find them with list_library_games), plus ply to start after that many of its moves (default: its final position). The new game keeps the moves up to that point as history (the browser can step back through them) and play continues from there; takebacks, abort and first-move limits count only moves played in the new game.
 Before both sides' first moves either side may abort; later, end a lost game with resign. Draws: draw offer/accept/decline (moving also declines). Takebacks: takeback request undoes your last move once the opponent accepts; takeback offer lets the opponent undo their last move (e.g. after the user blunders) if they accept; takeback grant undoes the opponent's last move at once (games created here only). In games against the user, offer or grant takebacks when it suits the game, unless create_game had auto_takeback (then the user's own requests are granted at once). set_analysis turns Stockfish analysis for the web client on/off mid-game (games created through MCP only). Watch "offers" in get_board and answer offers made to you.`;
 const ANALYSIS_NOTE = `Engine analysis: analyze_position asks the server's Stockfish for the evaluation and best lines of a position (a game here at any ply, a FEN, a PGN or a saved library game), e.g. to review a game, explain a position or answer "what should I have played?". Scores are from White's point of view. When you play against the user, do not use it to choose your own moves unless they ask you to.`;
 
@@ -279,6 +279,9 @@ function moveList(moves, startFen) {
   return out.join(' ') || '(none)';
 }
 
+/** Plies played in this game (a custom start's copied history not counted). */
+const played = (s) => s.ply - (s.start_ply || 0);
+
 /** Human/LLM-readable game state. */
 export function describe(s, link) {
   const lines = [];
@@ -286,21 +289,22 @@ export function describe(s, link) {
   if (s.status === 'ongoing') {
     const left = s.deadline_at ? Math.max(0, Math.round((s.deadline_at - Date.now()) / 1000)) : null;
     const yours = s.you ? (s.you === s.turn ? ' (YOUR MOVE)' : ' (opponent to move)') : '';
-    const time = left === null ? '' : s.clock && s.ply >= 2 ? `, ${left}s on ${s.turn}'s clock` : `, ${left}s left for this move`;
+    const time = left === null ? '' : s.clock && played(s) >= 2 ? `, ${left}s on ${s.turn}'s clock` : `, ${left}s left for this move`;
     lines.push(`Game ${s.game_id}: ply ${s.ply}, ${s.turn} to move${yours}${who}${s.in_check ? ', in check' : ''}${time}.`);
   } else {
     lines.push(`Game ${s.game_id} is over: ${s.status} ${s.result}${s.reason ? ` (${s.reason})` : ''}${s.winner ? `, ${s.winner} wins` : ''}${who}.`);
   }
   const chess = new Chess(s.fen);
   lines.push('', chess.ascii(), `FEN: ${s.fen}`);
-  if (s.source || (s.start_fen && s.start_fen !== DEFAULT_POSITION)) lines.push(`Started from ${s.source || 'a custom position'}: ${s.start_fen}`);
+  if (s.source || (s.start_fen && s.start_fen !== DEFAULT_POSITION)) lines.push(`Started from ${s.source || 'a custom position'}${s.start_ply ? ` (history from ${s.start_fen})` : `: ${s.start_fen}`}`);
   lines.push(`Moves: ${moveList(s.moves, s.start_fen)}`);
+  if (s.start_ply) lines.push(`(The first ${s.start_ply} plies are the start's history; this game continues from ply ${s.start_ply}.)`);
   if (s.status === 'ongoing') lines.push(`Legal moves (UCI): ${chess.moves({ verbose: true }).map((m) => m.lan).join(' ')}`);
   const p = s.players || {};
   const name = (c) => `${p[c]?.name || c}${p[c]?.connected ? '' : ' (not connected)'}`;
   const sec = (ms) => Math.round(ms / 100) / 10;
   const time = s.clock
-    ? `Clock ${sec(s.clock.initial_ms)}s + ${sec(s.clock.increment_ms)}s/move; left: white ${sec(s.clocks.white)}s, black ${sec(s.clocks.black)}s${s.ply < 2 ? ` (clocks start after both first moves, each within ${sec(s.move_time_ms)}s)` : ''}`
+    ? `Clock ${sec(s.clock.initial_ms)}s + ${sec(s.clock.increment_ms)}s/move; left: white ${sec(s.clocks.white)}s, black ${sec(s.clocks.black)}s${played(s) < 2 ? ` (clocks start after both first moves, each within ${sec(s.move_time_ms)}s)` : ''}`
     : `Move time ${s.move_time_ms} ms`;
   lines.push(`Players: white ${name('white')}, black ${name('black')}. ${time}. Watch: ${link(s.game_id)}`);
   const rule = s.clock ? `clock ${tc(s.clock)}` : `${sec(s.move_time_ms)}s per move`;
@@ -312,7 +316,7 @@ export function describe(s, link) {
     const what = o.takeback_kind === 'offer' ? `Takeback offered by ${o.takeback} (undoes ${o.takeback === 'white' ? 'black' : 'white'}'s last move)` : `Takeback requested by ${o.takeback}`;
     lines.push(`${what}${tail(o.takeback, 'takeback')}.`);
   }
-  if (s.status === 'ongoing' && s.ply < 2) lines.push('Abort is possible until both sides have made their first move.');
+  if (s.status === 'ongoing' && played(s) < 2) lines.push('Abort is possible until both sides have made their first move.');
   return lines.join('\n');
 }
 

@@ -129,7 +129,7 @@ curl -s -X POST http://localhost:8080/api/games -H 'Content-Type: application/js
   -d '{"move_time_ms": 10000, "white": {"name": "MyBot"}, "engine": {"side": "black", "level": 5}}'
 ```
 
-**Custom start:** give at most one of `fen` (a FEN; `moves`, a list of UCI moves, may follow it), `pgn` (a PGN game, mainline; a `[FEN]` tag is honoured) or `from_game` (the id of any earlier game on this server, finished or not). `ply` picks how many of those moves are played before the new game begins (default: all, i.e. the final position). The new game starts at that position with an empty move list, so `ply`, takebacks, first-move limits and abort count from there. The FEN is checked (kings, pawns on edge ranks, en passant, the side not to move may not be in check); castling rights the pieces can't back up are dropped; a position that is already decided is refused (`409 start_is_over`). `source` (≤80 chars) overrides the label shown to players. The state then has `start_fen` and `source` (`null` for the standard start), the PGN gets `SetUp`/`FEN` tags plus an `Origin` tag, and the web client shows it in the online panel.
+**Custom start:** give at most one of `fen` (a FEN; `moves`, a list of UCI moves, may follow it), `pgn` (a PGN game, mainline; a `[FEN]` tag is honoured) or `from_game` (the id of any earlier game on this server, finished or not). `ply` picks how many of those moves are played before the new game begins (default: all, i.e. the final position). The new game keeps those moves as history: `moves` holds them first and `start_ply` says how many there are, so clients can step back through them, and play continues after them. `ply` counts them too; takebacks, first-move limits, abort and clocks count only the moves played in the new game (`ply - start_ply`). The FEN is checked (kings, pawns on edge ranks, en passant, the side not to move may not be in check); castling rights the pieces can't back up are dropped; a position that is already decided is refused (`409 start_is_over`). `source` (≤80 chars) overrides the label shown to players. The state then has `start_fen` and `source` (`null` for the standard start), the PGN gets `SetUp`/`FEN` tags plus an `Origin` tag, and the web client shows it in the online panel.
 ```sh
 curl -s localhost:3000/api/games -H 'Content-Type: application/json' \
   -d '{"pgn": "1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6", "ply": 10, "engine": {"side": "white", "level": 8}}'
@@ -146,7 +146,8 @@ curl -s localhost:3000/api/games -H 'Content-Type: application/json' \
   "winner": null,               // white | black | null
   "reason": null,               // threefold | fifty_move | insufficient_material | white_resigned | black_timeout | white_no_first_move | black_aborted | agreement | not_joined | …
   "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
-  "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", // position the game started from
+  "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", // position "moves" start from
+  "start_ply": 0,               // custom start: how many of "moves" are copied history (played before this game began)
   "source": null,               // custom start: where it came from, e.g. "PGN (A vs B) after ply 10", "game R5NvvpsGKA"
   "turn": "black",
   "ply": 1,

@@ -1527,9 +1527,12 @@ function fmtClock(ms) {
   return h ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
 }
 
+/** Plies played in an online game (a custom start's copied history not counted). */
+const playedPly = (s) => s.ply - (s.start_ply || 0);
+
 /** Time left on side c's clock now (ms). */
 function clockLeft(s, c) {
-  const running = s.status === 'ongoing' && s.ply >= 2 && s.turn[0] === c;
+  const running = s.status === 'ongoing' && playedPly(s) >= 2 && s.turn[0] === c;
   return running ? Math.max(0, s.deadline_at - serverNow()) : s.clocks[c === 'w' ? 'white' : 'black'];
 }
 
@@ -1544,7 +1547,7 @@ function renderClocks() {
   const lowAt = perMove ? Math.min(10000, s.move_time_ms / 3) : Math.min(20000, Math.max(10000, s.clock.initial_ms / 10));
   for (const [pos, c] of [['top', top], ['bottom', opposite(top)]]) {
     const toMove = s.status === 'ongoing' && s.turn[0] === c;
-    const active = toMove && (perMove ? s.joined_at != null : s.ply >= 2);
+    const active = toMove && (perMove ? s.joined_at != null : playedPly(s) >= 2);
     const ms = perMove ? (active ? Math.max(0, s.deadline_at - serverNow()) : s.move_time_ms) : clockLeft(s, c);
     const flagged = s.status === 'timeout' && s.reason === `${c === 'w' ? 'white' : 'black'}_timeout`;
     $(`#clock-${pos}`).text(fmtClock(flagged ? 0 : ms)).toggleClass('active', active).toggleClass('low', (active || !perMove) && ms < lowAt && !flagged)
@@ -1609,13 +1612,13 @@ function renderNetActions() {
   const playing = !!s && !!remote.side && s.status === 'ongoing' && !state.replay;
   const me = remote?.side === 'w' ? 'white' : 'black';
   const offers = (playing && s.offers) || {};
-  const early = playing && s.ply < 2;
+  const early = playing && playedPly(s) < 2;
   if (remote) $('#resign').prop('hidden', !!state.replay || early);
   $('#abort').prop('hidden', !early);
   $('#draw-btn').prop('hidden', !playing || early).prop('disabled', offers.draw === me);
   setButton($('#draw-btn'), null, offers.draw === me ? 'Draw offered' : 'Offer draw');
   // A takeback needs a move of mine: the last ply when it's the opponent's turn, else the one before.
-  const canTakeBack = playing && s.ply >= (s.turn === me ? 2 : 1);
+  const canTakeBack = playing && playedPly(s) >= (s.turn === me ? 2 : 1);
   $('#takeback-btn').prop('hidden', !playing).prop('disabled', !canTakeBack || offers.takeback === me);
   setButton($('#takeback-btn'), null, offers.takeback === me ? (offers.takeback_kind === 'offer' ? 'Takeback offered' : 'Takeback asked') : 'Takeback');
   // The in-browser engine answers offers to its own side; only show the person's own pending offers then.
@@ -1719,7 +1722,7 @@ async function netEngineTurn() {
   let answerFirst = false;
   try {
     // On a clock, think at most ~1/40 of the time left so Stockfish doesn't flag.
-    const left = s.clock && s.ply >= 2 ? clockLeft(s, s.turn[0]) : null;
+    const left = s.clock && playedPly(s) >= 2 ? clockLeft(s, s.turn[0]) : null;
     const cap = left === null ? undefined : Math.max(50, Math.floor(left / 40));
     const pause = left === null ? BOT_PAUSE_MS : Math.min(BOT_PAUSE_MS, cap);
     const [uci] = await Promise.all([engine.bestMove(s.fen, remote.engineLevel ?? 5, cap), sleep(pause)]);
@@ -1790,7 +1793,7 @@ function remoteStatus() {
     const mine = remote.side && s.turn[0] === remote.side;
     const who = mine ? 'Your move' : remote.engineBusy ? 'Stockfish is thinking' : `${COLOR_NAME[s.turn[0]]} to move`;
     const left = fmtLeft(s.deadline_at - serverNow());
-    const time = s.joined_at == null ? ' · waiting for the opponent to join' : s.ply < 2 ? ` · first move within ${left}` : !s.clock ? ` · ${left} left` : '';
+    const time = s.joined_at == null ? ' · waiting for the opponent to join' : playedPly(s) < 2 ? ` · first move within ${left}` : !s.clock ? ` · ${left} left` : '';
     t = `${who}${s.in_check ? ' — check!' : ''}${time}`;
   } else if (s.status === 'aborted') {
     t = `Game ${remoteEndText(s).replace(/^Aborted/, 'aborted')}`;

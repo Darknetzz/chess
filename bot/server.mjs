@@ -186,10 +186,20 @@ if (db.prepare('PRAGMA user_version').get().user_version < 11) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 12) {
+  // start_ply: how many of "moves" were copied from the source of a custom start (history to scroll back through, not played here).
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN start_ply INTEGER NOT NULL DEFAULT 0;
+    PRAGMA user_version = 12;
+    COMMIT;
+  `);
+}
 const q = {
   insert: db.prepare(`INSERT INTO games (id, created_at, white_hash, black_hash, move_time_ms, deadline_at, white_name, black_name, engine_side, engine_level,
-    clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side, rated)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side, rated,
+    moves, start_ply)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   get: db.prepare('SELECT * FROM games WHERE id = ?'),
   ongoing: db.prepare(`SELECT * FROM games WHERE status = 'ongoing'`),
   save: db.prepare(`UPDATE games SET moves = ?, status = ?, result = ?, reason = ?, last_move_at = ?, deadline_at = ?, white_ms = ?, black_ms = ?, joined_at = ?,
@@ -370,9 +380,11 @@ function outcome(chess) {
 // ---------- clocks ----------
 const isClock = (r) => r.clock_ms != null;
 /** Clock games: both clocks run only once each side has made its first move. */
-const clockRunning = (g) => isClock(g.row) && g.row.status === 'ongoing' && g.chess.history().length >= 2;
+/** Plies played in this game (a custom start's copied history not counted). */
+const played = (g) => g.chess.history().length - (g.row.start_ply || 0);
+const clockRunning = (g) => isClock(g.row) && g.row.status === 'ongoing' && played(g) >= 2;
 /** All games: each side's first move has its own limit (FIRST_MOVE_MS once both joined), whatever the time control. */
-const firstMovePhase = (g) => g.chess.history().length < 2;
+const firstMovePhase = (g) => played(g) < 2;
 const firstDeadline = (r, now) => (r.joined_at == null ? r.created_at + JOIN_MS : now + FIRST_MOVE_MS);
 /** Clock time left for side c right now (ms), or null for per-move games. */
 function timeLeft(g, c, now = Date.now()) {
@@ -446,6 +458,7 @@ function state(g) {
     reason: r.reason,
     fen: g.chess.fen(),
     start_fen: r.start_fen || DEFAULT_POSITION,
+    start_ply: r.start_ply || 0, // the first start_ply moves are the custom start's history (copied, not played here)
     source: r.source || null,
     turn: SIDE[g.chess.turn()],
     ply: history.length,
@@ -591,7 +604,8 @@ function cleanFen(fen) {
  * Start position of a new game, from at most one of:
  *   fen (+ moves: UCI list played from it) | pgn (mainline; [FEN] header honoured) | from_game (id of an earlier game here)
  * plus ply: how many of those moves to play before the new game starts (default: all).
- * Returns { fen, source } with fen null for the standard start. The new game's move list starts empty.
+ * Returns { fen, moves, source }: fen = the position the history starts from (null for the standard start),
+ * moves = the first "ply" moves as history (UCI), played from fen; the new game continues after them.
  */
 function startPosition(body) {
   const given = ['fen', 'pgn', 'from_game'].filter((k) => body[k] != null);
@@ -619,6 +633,7 @@ function startPosition(body) {
     }
     const h = c.history({ verbose: true });
     base = h.length ? h[0].before : c.fen();
+    if (base !== DEFAULT_POSITION) base = cleanFen(base);
     moves = h.map((m) => m.lan);
     const tags = c.getHeaders();
     const who = [tags.White, tags.Black].every((n) => n && n !== '?') ? `${tags.White} vs ${tags.Black}` : '';
@@ -646,13 +661,13 @@ function startPosition(body) {
       throw err(422, 'illegal_move', `Move ${i + 1} (${moves[i]}) is not legal in that position`);
     }
   }
-  const fen = base === DEFAULT_POSITION && ply === 0 ? DEFAULT_POSITION : cleanFen(c.fen());
-  const end = outcome(new Chess(fen));
+  const end = outcome(c);
   if (end) throw err(409, 'start_is_over', `That position is already decided (${[end[0], end[2]].filter(Boolean).join(', ').replace(/_/g, ' ')})`);
-  if (fen === DEFAULT_POSITION) return { fen: null, source: null };
+  if (base === DEFAULT_POSITION && ply === 0) return { fen: null, moves: [], source: null };
   if (body.source) source = cleanName(body.source) || source;
   else if (ply !== moves.length) source += ` after ply ${ply}`;
-  return { fen, source };
+  // Moves as chess.js plays them (normalised UCI), so replay() rebuilds the same game.
+  return { fen: base === DEFAULT_POSITION ? null : base, moves: c.history({ verbose: true }).map((m) => m.lan), source };
 }
 
 // ---------- accounts (web app) ----------
@@ -922,7 +937,7 @@ function create(body, req, user = null) {
   if (user && mine && mine !== engine?.side) users[mine] = user;
   const start = startPosition(body);
   // Ranked unless asked otherwise; Stockfish help or a custom start position always makes it casual.
-  const rated = body.rated !== false && body.eval_bar !== true && body.analysis !== true && start.fen == null;
+  const rated = body.rated !== false && body.eval_bar !== true && body.analysis !== true && start.fen == null && !start.moves.length;
   rateLimit(clientIp(req));
   const tokens = { white: randomBytes(32).toString('base64url'), black: randomBytes(32).toString('base64url') };
   const now = Date.now();
@@ -930,7 +945,8 @@ function create(body, req, user = null) {
   do id = newId(); while (q.get.get(id));
   q.insert.run(id, now, hash(tokens.white), hash(tokens.black), ms, now + JOIN_MS, names.white, names.black, engine?.side ?? null, engine?.level ?? null,
     clock?.initial ?? null, clock?.inc ?? null, clock?.initial ?? null, clock?.initial ?? null, body.premoves === false ? 0 : 1, body.eval_bar === true ? 1 : 0, body.analysis === true ? 1 : 0, body.agent === true ? 1 : 0,
-    start.fen, start.source, autoTb, users.w, users.b, SIDE_CODE[body.client_engine_side] ?? null, rated ? 1 : 0);
+    start.fen, start.source, autoTb, users.w, users.b, SIDE_CODE[body.client_engine_side] ?? null, rated ? 1 : 0,
+    start.moves.join(' '), start.moves.length);
   const g = load(id);
   const out = { ...state(g) };
   // The server plays the engine side, so its token is never handed out.
@@ -986,7 +1002,7 @@ function applyMove(g, uci) {
 
 /** Plies to take back so it is `side`'s turn again before its last move; 0 if it has not moved. */
 function plyToUndo(g, side) {
-  const ply = g.chess.history().length;
+  const ply = played(g); // a custom start's copied history can't be taken back
   const n = g.chess.turn() === side ? 2 : 1;
   // White's first move is ply 1, black's is ply 2: undoing n plies needs at least n plies played.
   return ply >= n ? n : 0;
@@ -1004,7 +1020,7 @@ function undo(g, n) {
   g.gen++;
   r.draw_offer = null;
   r.takeback_offer = null;
-  r.last_move_at = r.moves ? now : null;
+  r.last_move_at = played(g) ? now : null;
   r.deadline_at = clockRunning(g) ? now + r[`${SIDE[g.chess.turn()]}_ms`] : firstMovePhase(g) ? firstDeadline(r, now) : now + r.move_time_ms;
   schedule(g);
 }
@@ -1452,8 +1468,9 @@ const now = Date.now();
 for (const row of q.ongoing.all()) {
   if (row.deadline_at < now) {
     // Clock games: the side to move keeps the time it had at its last move; first moves get a fresh limit.
-    const ply = row.moves ? row.moves.split(' ').length : 0;
-    const side = ply % 2 ? 'black' : 'white';
+    const chess = replay(row);
+    const ply = chess.history().length - (row.start_ply || 0);
+    const side = SIDE[chess.turn()];
     if (ply < 2) row.deadline_at = Math.max(firstDeadline(row, now), now + FIRST_MOVE_MS);
     else row.deadline_at = now + (row.clock_ms != null ? row[`${side}_ms`] : row.move_time_ms);
     if (row.clock_ms != null && row.last_move_at !== null) row.last_move_at = now;
