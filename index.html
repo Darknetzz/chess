@@ -220,7 +220,7 @@
       </div>
       <div class="group ng-pane" data-pane="join" hidden>
         <label><span class="ttl"><i data-icon="key-round"></i>Player token or game link</span>
-          <input id="ng-join" spellcheck="false" autocomplete="off" placeholder="Paste a player token or game link">
+          <input id="ng-join" data-bwignore data-1p-ignore data-lpignore="true" spellcheck="false" autocomplete="off" placeholder="Paste a player token or game link">
         </label>
       </div>
       <div class="group ng-pane" data-pane="new import">
@@ -232,7 +232,7 @@
           <label class="tile"><input type="radio" name="opponent" value="analysis"><i data-icon="microscope"></i><b>Analysis board</b><small>Local, both sides, undo</small></label>
         </fieldset>
         <label class="ng-online"><span class="ttl"><i data-icon="user-pen"></i>Your name</span>
-          <input id="ng-name" maxlength="40" autocomplete="nickname" placeholder="Shown next to your colour">
+          <input id="ng-name" data-bwignore data-1p-ignore data-lpignore="true" maxlength="40" autocomplete="nickname" placeholder="Shown next to your colour">
         </label>
         <label class="ng-side"><span class="ttl"><i data-icon="chess-king"></i>You play</span>
           <select id="ng-side">
@@ -332,7 +332,7 @@
         <p>Please don't use cheats 🙏 No engines, analysis tools or outside help while playing against another person.</p>
       </div>
       <div class="group">
-        <label>Your name <input id="name-input" maxlength="40" autocomplete="nickname" placeholder="Shown next to your colour"></label>
+        <label>Your name <input id="name-input" data-bwignore data-1p-ignore data-lpignore="true" maxlength="40" autocomplete="nickname" placeholder="Shown next to your colour"></label>
       </div>
       <p id="name-error" class="modal-error"></p>
       <div class="buttons one">
@@ -399,7 +399,7 @@
     <h3 id="profile-recent-title" hidden>Latest games</h3>
     <div class="games-list" id="profile-recent"></div>
     <span class="net-label">Link to this profile</span>
-    <div class="copy-row"><input id="profile-link" readonly><button type="button" data-copy="#profile-link" title="Copy"><i data-icon="copy"></i></button></div>
+    <div class="copy-row"><input id="profile-link" data-bwignore data-1p-ignore data-lpignore="true" readonly><button type="button" data-copy="#profile-link" title="Copy"><i data-icon="copy"></i></button></div>
     <div class="buttons one">
       <button type="button" id="profile-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
     </div>
@@ -492,7 +492,7 @@
         <legend><i data-icon="key-round"></i>API key</legend>
         <p class="muted">Read-only access to <b>My games</b> for the chess MCP server (<code>list_library_games</code>, <code>create_game</code> with <code>library_game_id</code>). It can't change your saved games, but it does name your account: an agent using it can get new tokens (<code>recover_token</code>) for games it created with it. Shown once; creating a new key replaces the old one.</p>
         <p id="apikey-state"></p>
-        <div class="copy-row" id="apikey-row" hidden><input id="apikey-value" readonly><button type="button" data-copy="#apikey-value" title="Copy"><i data-icon="copy"></i></button></div>
+        <div class="copy-row" id="apikey-row" hidden><input id="apikey-value" data-bwignore data-1p-ignore data-lpignore="true" readonly><button type="button" data-copy="#apikey-value" title="Copy"><i data-icon="copy"></i></button></div>
         <p id="apikey-error" class="modal-error"></p>
         <div class="buttons">
           <button type="button" id="apikey-create"><i data-icon="key-round"></i><span class="lbl">Create key</span></button>

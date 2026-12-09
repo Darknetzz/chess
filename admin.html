@@ -147,8 +147,8 @@
   <dialog id="create-modal" class="apikey-dialog">
     <form method="dialog" id="create-form">
       <h2>Create user</h2>
-      <div class="group"><input id="create-name" placeholder="Username (3–24 letters, digits, _ or -)" maxlength="24" autocomplete="off" required></div>
-      <div class="group"><input type="password" id="create-pw" minlength="8" maxlength="1024" autocomplete="new-password" placeholder="Password (at least 8 characters)" required></div>
+      <div class="group"><input id="create-name" data-bwignore data-1p-ignore data-lpignore="true" placeholder="Username (3–24 letters, digits, _ or -)" maxlength="24" autocomplete="off" required></div>
+      <div class="group"><input type="password" id="create-pw" data-bwignore data-1p-ignore data-lpignore="true" minlength="8" maxlength="1024" autocomplete="new-password" placeholder="Password (at least 8 characters)" required></div>
       <label class="group"><input type="checkbox" id="create-admin"> Admin</label>
       <p id="create-error" class="error"></p>
       <div class="buttons" style="grid-template-columns: 1fr 1fr">
@@ -162,7 +162,7 @@
     <form method="dialog" id="ban-form">
       <h2>Ban <span id="ban-user"></span></h2>
       <p>They can't log in, are logged out everywhere and their API key stops working. Their games stay.</p>
-      <div class="group"><input id="ban-reason" maxlength="200" placeholder="Reason (shown to them at login, optional)" autocomplete="off"></div>
+      <div class="group"><input id="ban-reason" data-bwignore data-1p-ignore data-lpignore="true" maxlength="200" placeholder="Reason (shown to them at login, optional)" autocomplete="off"></div>
       <p id="ban-error" class="error"></p>
       <div class="buttons" style="grid-template-columns: 1fr 1fr">
         <button type="submit"><i data-icon="ban"></i><span class="lbl">Ban</span></button>
@@ -175,7 +175,7 @@
     <form method="dialog" id="pw-form">
       <h2>New password for <span id="pw-user"></span></h2>
       <p>Logs the account out everywhere.</p>
-      <div class="group"><input type="password" id="pw-input" minlength="8" maxlength="1024" autocomplete="new-password" placeholder="At least 8 characters" required></div>
+      <div class="group"><input type="password" id="pw-input" data-bwignore data-1p-ignore data-lpignore="true" minlength="8" maxlength="1024" autocomplete="new-password" placeholder="At least 8 characters" required></div>
       <p id="pw-error" class="error"></p>
       <div class="buttons" style="grid-template-columns: 1fr 1fr">
         <button type="submit" value="ok"><i data-icon="check"></i><span class="lbl">Set password</span></button>
