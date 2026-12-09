@@ -618,7 +618,6 @@ async function resumeLocal(rec) {
     }
     return location.assign(`${location.pathname}#resume`);
   }
-  if (!(await confirmIf(inProgress() && rec.id !== state.gameId, 'Abandon the current game and resume this one? (It stays in My games.)'))) return;
   menu.close();
   enterReplay(rec);
   if (!state.replay) return; // corrupt record: enterReplay said so
@@ -1343,7 +1342,6 @@ async function startFromDialog() {
       }
       return location.assign(`${location.pathname}#${hash}`);
     }
-    if (!(await confirmIf(inProgress(), 'Abandon the current game and start a new one? (It stays in My games.)'))) return;
     changeSettings({ mode: hash === 'analysis' ? 'free' : 'bot' });
     return start ? newGame(start.startFen, importedHistory(start)) : newGame();
   }
