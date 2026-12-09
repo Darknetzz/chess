@@ -259,11 +259,18 @@ The same game API as [MCP](https://modelcontextprotocol.io) tools, so AI agents 
 
 Results are text for the model plus the raw game state as `structuredContent`. API errors (wrong token, not your turn, …) come back as tool errors (`isError: true`) the agent can read and recover from. Both protocol eras are supported: `2026-07-28` (`server/discover`, per-request `_meta`) and the `initialize` handshake (`2025-11-25`, `2025-06-18`, `2025-03-26`).
 
-**HTTP** (Streamable HTTP, built into the bot service, no extra container): set `CHESS_MCP_TOKEN`, then point the client at `/mcp` with that bearer token:
+**HTTP** (Streamable HTTP, built into the bot service, no extra container): set `CHESS_MCP_TOKEN` (or generate one on the admin page), then point the client at `/mcp`. Two headers, two different credentials:
+
+| Header | Value | Required | What it does |
+|---|---|---|---|
+| `Authorization: Bearer …` | the server's MCP token (`CHESS_MCP_TOKEN`) | yes | Lets the client use `/mcp` at all. Same for every client. **Not** an account API key: a `ck_…` key here is a 401 |
+| `X-Api-Key: ck_…` | an account's API key (web app: Settings → API keys) | no | Who the agent is. A **bot account's** key ties the agent's sides to that bot (ranked games, Bots ladder, shown as *bot account*). A person's key only serves `recover_token` and the library tools. Without it: `CHESS_MCP_LIBRARY_KEY` for those, and the agent plays as a guest (casual) |
+
 ```json
 { "mcpServers": { "chess": { "type": "http", "url": "https://chess.example.com/mcp",
-  "headers": { "Authorization": "Bearer <CHESS_MCP_TOKEN>" } } } }
+  "headers": { "Authorization": "Bearer <CHESS_MCP_TOKEN>", "X-Api-Key": "ck_<bot account API key>" } } } }
 ```
+A connector UI with only a single "bearer token" field (no custom headers) can't send `X-Api-Key`: the agent then plays as a guest. Give each agent its own bot account and key, so its games and rating stay apart.
 `POST /mcp` only (one JSON-RPC message per request, JSON responses, no SSE; `GET` → 405). Missing or wrong bearer → 401, `/mcp` without `MCP_TOKEN` configured → 404. The `MCP_TOKEN` only gates access to `/mcp`; each game side still needs its own game token in the tool arguments. Game creation shares the per-IP rate limit.
 
 **stdio** (local; needs Node ≥ 26 and this repo checked out). `bot/mcp.mjs` calls the REST API at `BOT_API_URL` (the site root, default `http://localhost:3000`, i.e. `node bot/server.mjs` running locally; use `http://localhost:8080` for the Docker stack):
@@ -271,7 +278,7 @@ Results are text for the model plus the raw game state as `structuredContent`. A
 { "mcpServers": { "chess": { "command": "node", "args": ["/path/to/chess/bot/mcp.mjs"],
   "env": { "BOT_API_URL": "https://chess.example.com" } } } }
 ```
-Claude Code: `claude mcp add --transport http chess https://chess.example.com/mcp --header "Authorization: Bearer <token>"` or `claude mcp add chess -e BOT_API_URL=http://localhost:8080 -- node bot/mcp.mjs`.
+Claude Code: `claude mcp add --transport http chess https://chess.example.com/mcp --header "Authorization: Bearer <CHESS_MCP_TOKEN>" --header "X-Api-Key: ck_<bot key>"` or `claude mcp add chess -e BOT_API_URL=http://localhost:8080 -- node bot/mcp.mjs`.
 
 ## Licenses
 GPLv3 (`LICENSE`), required by Stockfish. chess.js: BSD-2-Clause (`vendor/chess.js/LICENSE`). Piece sets via lichess:

@@ -1624,6 +1624,30 @@ function netPlaying() {
 /** Side the in-browser Stockfish plays in this game, if any. */
 const netEngineSide = () => (remote?.engineToken && remote.side ? opposite(remote.side) : null);
 
+/** The online game's settings as chips: ranked/casual, time, Stockfish, premoves, eval bar, analysis, start position. */
+function gameRuleChips(s, time) {
+  const chip = (cls, ic, text, title) => `<li class="rule ${cls}" title="${esc(title)}">${icon(ic)}<span>${esc(text)}</span></li>`;
+  const toggle = (on, ic, name, what) => chip(on ? 'on' : 'off', on ? ic : 'ban', `${name} ${on ? 'on' : 'off'}`, `${what} ${on ? 'allowed' : 'not allowed'} in this game`);
+  const rated = ratedText(s);
+  const ranked = rated.startsWith('Ranked');
+  const out = [
+    chip(ranked ? 'ranked' : 'casual', ranked ? 'trophy' : 'handshake', rated, ranked ? 'Counts toward ratings' : 'Does not count toward ratings'),
+    chip('time', 'timer', time, s.clock ? 'Chess clock: time per side plus increment per move' : 'Time limit for each move'),
+  ];
+  for (const side of ['white', 'black']) {
+    const p = s.players?.[side] || {};
+    if (p.engine) out.push(chip('engine', 'cpu', `Stockfish level ${p.engine.level ?? '?'} plays ${side}`, 'Stockfish run by the server plays this side'));
+    else if (p.browser_engine || netEngineSide() === side[0]) out.push(chip('engine', 'cpu', `Stockfish plays ${side}`, 'Stockfish in the creator’s browser plays this side'));
+  }
+  out.push(
+    toggle(s.premoves !== false, 'hourglass', 'Premoves', 'Queuing a move during the opponent’s turn'),
+    toggle(!!s.eval_bar, 'gauge', 'Eval bar', 'The Stockfish evaluation bar'),
+    toggle(!!(remote.analysis || s.analysis), 'microscope', 'Analysis', 'Stockfish analysis (best lines)'),
+  );
+  if (s.source) out.push(chip('source', 'history', `From ${s.source}`, 'Started from a custom position'));
+  return out.join('');
+}
+
 /** Players with live presence, plus invite/bot/spectator links for the creator. */
 function renderNet() {
   $('#net-panel').prop('hidden', !remote);
@@ -1648,7 +1672,7 @@ function renderNet() {
   setHtml('#net-players', rows.join(''));
   if (s) {
     const time = s.clock ? `${tcLabel(s.clock)} clock` : `${fmtLeft(s.move_time_ms)} per move`;
-    $('#net-rules').text(`${ratedText(s)} · ${time} · premoves ${s.premoves === false ? 'off' : 'allowed'} · eval bar ${s.eval_bar ? 'allowed' : 'off'}${remote.analysis || s.analysis ? ' · analysis allowed' : ''}${s.source ? ` · started from ${s.source}` : ''}`);
+    setHtml('#net-rules', gameRuleChips(s, time));
   }
   const over = !!s && s.status !== 'ongoing';
   const other = remote.side ? COLOR_NAME[opposite(remote.side)] : '';
