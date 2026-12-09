@@ -8,10 +8,6 @@ require __DIR__ . '/_lib.php';
 //   POST {avatar: base64}   set your own picture (session)
 //   DELETE                  remove it
 
-const AVATAR_MAX_BYTES = 65_536;
-const AVATAR_MAX_PX = 256;
-const AVATAR_TYPES = [IMAGETYPE_WEBP => 'image/webp', IMAGETYPE_JPEG => 'image/jpeg', IMAGETYPE_PNG => 'image/png'];
-
 function own_profile(int $uid): array
 {
     $st = db()->prepare('SELECT username, created_at, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE id = ?');
@@ -56,25 +52,12 @@ switch (method()) {
 
     case 'POST':
         $uid = require_user();
-        $b64 = body()['avatar'] ?? null;
-        if (!is_string($b64) || $b64 === '') fail(400, 'Missing picture');
-        if (strlen($b64) > AVATAR_MAX_BYTES * 2) fail(413, 'Picture too large');
-        $bytes = base64_decode($b64, true);
-        if ($bytes === false || $bytes === '') fail(400, 'Invalid picture');
-        if (strlen($bytes) > AVATAR_MAX_BYTES) fail(413, 'Picture too large');
-        $info = @getimagesizefromstring($bytes);
-        if (!$info || !isset(AVATAR_TYPES[$info[2]])) fail(400, 'Picture must be WebP, JPEG or PNG');
-        if ($info[0] < 1 || $info[1] < 1 || $info[0] > AVATAR_MAX_PX || $info[1] > AVATAR_MAX_PX) fail(400, 'Picture must be at most ' . AVATAR_MAX_PX . ' px');
-        $st = db()->prepare('UPDATE users SET avatar = ?, avatar_type = ?, avatar_v = avatar_v + 1 WHERE id = ?');
-        $st->bindValue(1, $bytes, PDO::PARAM_LOB);
-        $st->bindValue(2, AVATAR_TYPES[$info[2]]);
-        $st->bindValue(3, $uid, PDO::PARAM_INT);
-        $st->execute();
+        avatar_store($uid, body()['avatar'] ?? null);
         respond(own_profile($uid));
 
     case 'DELETE':
         $uid = require_user();
-        db()->prepare('UPDATE users SET avatar = NULL, avatar_type = NULL, avatar_v = avatar_v + 1 WHERE id = ?')->execute([$uid]);
+        avatar_clear($uid);
         respond(own_profile($uid));
 
     default:

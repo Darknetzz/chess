@@ -752,3 +752,16 @@ body.menu-open { overflow: hidden; }
 }
 .badge.bot-badge { background: var(--btn); color: var(--muted); border: 1px solid var(--border); font-weight: 600; }
 .net-offer > button:disabled { opacity: .6; }
+
+/* API key manager (js/apikeys.js): Settings and the admin Edit dialog. */
+.apikeys { display: flex; flex-direction: column; gap: 6px; }
+.apikeys p { margin: 0; font-size: 13px; }
+.apikeys-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.apikeys-table td { padding: 5px 4px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.apikeys-table .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+.apikeys-table .ak-acts { text-align: right; white-space: nowrap; }
+.apikeys-table .ak-acts button { padding: 4px 7px; margin-left: 4px; }
+.apikeys-add { display: flex; gap: 6px; }
+.apikeys-add input { flex: 1; min-width: 0; }
+.apikeys-add button { flex: none; }
+.apikeys-error:empty { display: none; }

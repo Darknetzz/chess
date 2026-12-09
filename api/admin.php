@@ -41,6 +41,15 @@ function settings_view(): array
     ];
 }
 
+/** Account as the Edit dialog shows it. */
+function user_view(array $r): array
+{
+    $settings = json_decode((string)$r['settings'], true);
+    $name = is_array($settings) && is_string($settings['playerName'] ?? null) && trim($settings['playerName']) !== '' ? trim($settings['playerName']) : null;
+    return ['id' => (int)$r['id'], 'username' => $r['username'], 'name' => $name, 'avatar' => $r['has_avatar'] ? (int)$r['avatar_v'] : 0,
+        'bot' => (int)$r['is_bot'] === 1, 'keys' => api_keys((int)$r['id'])];
+}
+
 function password_field(array $in): string
 {
     $pw = $in['password'] ?? null;
@@ -51,14 +60,14 @@ function password_field(array $in): string
 if (method() === 'GET') {
     switch ($action) {
         case 'users':
-            $rows = $pdo->query('SELECT u.id, u.username, CASE WHEN json_valid(u.settings) THEN json_extract(u.settings, \'$.playerName\') END AS display_name, u.created_at, u.last_seen, u.api_key_hash IS NOT NULL AS api_key, u.avatar IS NOT NULL AS has_avatar, u.avatar_v,
+            $rows = $pdo->query('SELECT u.id, u.username, CASE WHEN json_valid(u.settings) THEN json_extract(u.settings, \'$.playerName\') END AS display_name, u.created_at, u.last_seen, (SELECT COUNT(*) FROM api_keys k WHERE k.user_id = u.id) AS api_keys, u.avatar IS NOT NULL AS has_avatar, u.avatar_v,
                 u.is_admin, u.is_bot, u.banned_at, u.ban_reason,
                 (SELECT COUNT(*) FROM games g WHERE g.user_id = u.id) AS saved_games, (SELECT MAX(updated_at) FROM games g WHERE g.user_id = u.id) AS last_saved
                 FROM users u ORDER BY u.created_at DESC')->fetchAll();
             respond(['admin' => $admin, 'users' => array_map(fn($r) => [
                 'id' => (int)$r['id'], 'username' => $r['username'],
                 'name' => is_string($r['display_name']) && trim($r['display_name']) !== '' ? trim($r['display_name']) : null, 'created_at' => (int)$r['created_at'],
-                'last_seen' => $r['last_seen'] === null ? null : (int)$r['last_seen'], 'api_key' => (bool)$r['api_key'],
+                'last_seen' => $r['last_seen'] === null ? null : (int)$r['last_seen'], 'api_keys' => (int)$r['api_keys'],
                 'avatar' => $r['has_avatar'] ? (int)$r['avatar_v'] : 0, 'saved_games' => (int)$r['saved_games'],
                 'last_saved' => $r['last_saved'] === null ? null : (int)$r['last_saved'],
                 'admin' => in_array(strtolower($r['username']), admin_users(), true) ? 'env' : ((int)$r['is_admin'] === 1 ? 'granted' : null),
@@ -72,6 +81,14 @@ if (method() === 'GET') {
             if ($before > 0) $st->bindValue(':before', $before, PDO::PARAM_INT);
             $st->execute();
             respond(['entries' => array_map(fn($r) => ['id' => (int)$r['id'], 'ts' => (int)$r['ts']] + $r, $st->fetchAll())]);
+        // ?id=: one account for the Edit dialog (display name, picture, bot flag, API keys).
+        case 'user':
+            $id = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+            if ($id === false) fail(400, 'Invalid id');
+            $st = $pdo->prepare('SELECT id, username, settings, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE id = ?');
+            $st->execute([$id]);
+            $r = $st->fetch() ?: fail(404, 'No such user');
+            respond(user_view($r));
         case 'settings':
             respond(settings_view());
         default:
@@ -174,17 +191,38 @@ switch ($action) {
         audit($admin, 'user.name', $u['username'], $name === '' ? '(cleared)' : $name);
         respond(['ok' => true, 'name' => $name === '' ? null : $name]);
 
+    // {id, avatar?: base64}: set the picture (shrunk in the browser first), or remove it without avatar.
     case 'avatar':
         $u = target($in, $uid);
-        $pdo->prepare('UPDATE users SET avatar = NULL, avatar_type = NULL, avatar_v = avatar_v + 1 WHERE id = ?')->execute([$u['id']]);
-        audit($admin, 'user.avatar_remove', $u['username']);
-        respond(['ok' => true]);
+        if (array_key_exists('avatar', $in)) {
+            avatar_store((int)$u['id'], $in['avatar']);
+            audit($admin, 'user.avatar_set', $u['username']);
+        } else {
+            avatar_clear((int)$u['id']);
+            audit($admin, 'user.avatar_remove', $u['username']);
+        }
+        $st = $pdo->prepare('SELECT avatar_v, avatar IS NOT NULL AS has_avatar FROM users WHERE id = ?');
+        $st->execute([$u['id']]);
+        $a = $st->fetch();
+        respond(['ok' => true, 'avatar' => $a['has_avatar'] ? (int)$a['avatar_v'] : 0]);
 
-    case 'apikey':
+    // API keys of an account: {id, label?} new, {id, key_id} rotate / revoke. A new or rotated key is returned once as {key}.
+    case 'key_create':
         $u = target($in, $uid);
-        $pdo->prepare('UPDATE users SET api_key_hash = NULL WHERE id = ?')->execute([$u['id']]);
-        audit($admin, 'user.apikey_revoke', $u['username']);
-        respond(['ok' => true]);
+        $label = api_key_label($in['label'] ?? null);
+        $key = api_key_create((int)$u['id'], $label);
+        audit($admin, 'user.apikey_create', $u['username'], $label);
+        respond(['key' => $key, 'keys' => api_keys((int)$u['id'])]);
+    case 'key_rotate':
+        $u = target($in, $uid);
+        [$key, $label] = api_key_rotate((int)$u['id'], key_id($in));
+        audit($admin, 'user.apikey_rotate', $u['username'], $label);
+        respond(['key' => $key, 'keys' => api_keys((int)$u['id'])]);
+    case 'key_revoke':
+        $u = target($in, $uid);
+        $label = api_key_revoke((int)$u['id'], key_id($in));
+        audit($admin, 'user.apikey_revoke', $u['username'], $label);
+        respond(['keys' => api_keys((int)$u['id'])]);
 
     // {registration: true | false | null}; null = follow REGISTRATION_OPEN again.
     case 'settings':

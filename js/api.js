@@ -12,7 +12,7 @@ export class ApiError extends Error {
 export const api = {
   available: false,
   registration: false,
-  user: null, // { username, settings, apiKey, avatar, bot } (avatar: picture version, 0 = none; bot: a bot account)
+  user: null, // { username, settings, apiKeys, avatar, bot } (apiKeys: how many) (avatar: picture version, 0 = none; bot: a bot account)
 
   async req(path, { method = 'GET', body } = {}) {
     const res = await fetch(new URL(path, BASE), {
@@ -53,8 +53,10 @@ export const api = {
   },
 
   saveSettings: (s) => api.req('settings.php', { method: 'PUT', body: s }),
-  createApiKey: () => api.req('auth.php?a=apikey', { method: 'POST', body: {} }),
-  revokeApiKey: () => api.req('auth.php?a=apikey_revoke', { method: 'POST', body: {} }),
+  listApiKeys: () => api.req('auth.php?a=apikeys'),
+  createApiKey: (label) => api.req('auth.php?a=apikey', { method: 'POST', body: { label } }),
+  rotateApiKey: (id) => api.req('auth.php?a=apikey_rotate', { method: 'POST', body: { key_id: id } }),
+  revokeApiKey: (id) => api.req('auth.php?a=apikey_revoke', { method: 'POST', body: { key_id: id } }),
   setBot: (bot) => api.req('auth.php?a=bot', { method: 'POST', body: { bot } }),
   listGames: (offset = 0, limit = 200) => api.req(`games.php?offset=${offset}&limit=${limit}`),
   getGame: (id) => api.req(`games.php?id=${encodeURIComponent(id)}`),

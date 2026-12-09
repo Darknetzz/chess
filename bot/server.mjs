@@ -860,7 +860,7 @@ const keyCache = new Map(); // sha256(API key) -> { user, at }
  * null when the web app can't be reached.
  */
 async function keyUser(key) {
-  if (!/^ck_[A-Za-z0-9_-]{20,100}$/.test(key)) throw err(401, 'invalid_api_key', 'Invalid API key (expected "ck_…" from Account → API key in the web app)');
+  if (!/^ck_[A-Za-z0-9_-]{20,100}$/.test(key)) throw err(401, 'invalid_api_key', 'Invalid API key (expected "ck_…" from Settings → API keys in the web app)');
   const k = hash(key);
   const hit = keyCache.get(k);
   if (hit && Date.now() - hit.at < WHO_TTL_MS) return hit.user;

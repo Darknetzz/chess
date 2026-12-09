@@ -11,7 +11,7 @@ function me(?int $uid): array
 {
     $out = ['user' => null, 'registration' => registration_open()];
     if ($uid === null) return $out;
-    $st = db()->prepare('SELECT username, settings, api_key_hash IS NOT NULL AS has_key, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE id = ?');
+    $st = db()->prepare('SELECT username, settings, (SELECT COUNT(*) FROM api_keys k WHERE k.user_id = users.id) AS key_count, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE id = ?');
     $st->execute([$uid]);
     $row = $st->fetch();
     if (!$row) {
@@ -19,12 +19,17 @@ function me(?int $uid): array
         session_destroy();
         return $out;
     }
-    $out['user'] = ['username' => $row['username'], 'settings' => json_decode($row['settings'], true) ?: new stdClass(), 'apiKey' => (bool)$row['has_key'],
+    $out['user'] = ['username' => $row['username'], 'settings' => json_decode($row['settings'], true) ?: new stdClass(), 'apiKeys' => (int)$row['key_count'],
         'avatar' => $row['has_avatar'] ? (int)$row['avatar_v'] : 0, 'admin' => is_admin($row['username']), 'bot' => (int)$row['is_bot'] === 1];
     return $out;
 }
 
 if (method() === 'GET') {
+    // Your API keys (session only): {keys: [{id, label, prefix, created_at, last_used}]}.
+    if ($action === 'apikeys') {
+        if (api_key_header() !== null) fail(403, 'Use the web-app session, not an API key');
+        respond(['keys' => api_keys(require_user())]);
+    }
     if ($action !== 'me') fail(405, 'Method not allowed');
     // With an API key: whose key it is (the bot service checks who created a game, for recover_token).
     respond(me(api_key_user() ?? user_id()));
@@ -84,13 +89,17 @@ switch ($action) {
         setcookie(session_name(), '', ['expires' => time() - 3600, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
         respond(['ok' => true]);
 
-    // Read-only API key for the saved games (chess MCP: list_library_games, create_game library_game_id).
-    // Shown once; a new one replaces the old.
+    // API keys (chess MCP library tools, bot accounts). {label?}: a new key, shown once as {key}, plus the list.
     case 'apikey':
         $uid = require_user();
-        $key = new_api_key();
-        db()->prepare('UPDATE users SET api_key_hash = ? WHERE id = ?')->execute([hash('sha256', $key), $uid]);
-        respond(['key' => $key]);
+        $key = api_key_create($uid, api_key_label($in['label'] ?? null));
+        respond(['key' => $key, 'keys' => api_keys($uid)]);
+
+    // {key_id}: replace that key with a new one (same label), shown once; the old one stops working.
+    case 'apikey_rotate':
+        $uid = require_user();
+        [$key] = api_key_rotate($uid, key_id($in));
+        respond(['key' => $key, 'keys' => api_keys($uid)]);
 
     // {bot: bool}: this account is a bot (a program plays it with the API key): its games are rated on the bots ladder.
     case 'bot':
@@ -100,10 +109,11 @@ switch ($action) {
         db()->prepare('UPDATE users SET is_bot = ? WHERE id = ?')->execute([$on ? 1 : 0, $uid]);
         respond(me($uid));
 
+    // {key_id}: delete that key.
     case 'apikey_revoke':
         $uid = require_user();
-        db()->prepare('UPDATE users SET api_key_hash = NULL WHERE id = ?')->execute([$uid]);
-        respond(['ok' => true]);
+        api_key_revoke($uid, key_id($in));
+        respond(['keys' => api_keys($uid)]);
 
     default:
         fail(404, 'Unknown action');

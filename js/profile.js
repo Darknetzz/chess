@@ -66,6 +66,17 @@ async function toAvatar(bmp, crop) {
   return btoa(bin);
 }
 
+/** A picture file as an avatar (centre square, shrunk), base64; for setting someone else's picture without the cut-out editor (admin page). */
+export async function fileToAvatar(file) {
+  if (!file.type.startsWith('image/') || file.size > 20_000_000) throw new Error('Choose a picture file (up to 20 MB).');
+  const bmp = await createImageBitmap(file);
+  try {
+    return await toAvatar(bmp, { cx: bmp.width / 2, cy: bmp.height / 2, zoom: 1 });
+  } finally {
+    bmp.close?.();
+  }
+}
+
 /**
  * @param {object} opts
  *   onAvatarChange()  -> your own picture changed (re-render the places that show it)

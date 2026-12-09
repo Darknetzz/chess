@@ -57,7 +57,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 const USERNAME_RE = '/^[A-Za-z0-9_-]{3,24}$/';
 const DISPLAY_NAME_MAX = 40; // same cap as the bot service's player names (NAME_MAX)
 
@@ -166,6 +166,22 @@ function migrate(PDO $pdo): void
     if ($version < 8) $pdo->exec(<<<SQL
         ALTER TABLE users ADD COLUMN last_seen INTEGER;
         PRAGMA user_version = 8;
+        SQL);
+    // Several named API keys per account (was one, users.api_key_hash, which is no longer used). prefix: start of the key, to tell keys apart.
+    if ($version < 9) $pdo->exec(<<<SQL
+        CREATE TABLE IF NOT EXISTS api_keys (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            label TEXT NOT NULL DEFAULT '',
+            key_hash TEXT NOT NULL UNIQUE,
+            prefix TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            last_used INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS api_keys_user ON api_keys(user_id);
+        INSERT INTO api_keys (user_id, label, key_hash, created_at) SELECT id, 'Key', api_key_hash, created_at FROM users WHERE api_key_hash IS NOT NULL;
+        UPDATE users SET api_key_hash = NULL;
+        PRAGMA user_version = 9;
         SQL);
     $pdo->exec('COMMIT');
 }
@@ -325,17 +341,115 @@ function api_key_user(): ?int
     if ($key === null) return null;
     if (method() !== 'GET') fail(403, 'API keys are read-only');
     if (!preg_match(API_KEY_RE, $key)) fail(401, 'Invalid API key');
-    $st = db()->prepare('SELECT id FROM users WHERE api_key_hash = ? AND banned_at IS NULL');
+    $st = db()->prepare('SELECT k.id, k.user_id, k.last_used FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ? AND u.banned_at IS NULL');
     $st->execute([hash('sha256', $key)]);
-    $id = $st->fetchColumn();
-    if ($id === false) fail(401, 'Invalid API key');
-    touch_user((int)$id);
-    return (int)$id;
+    $row = $st->fetch() ?: fail(401, 'Invalid API key');
+    $now = time();
+    if ($row['last_used'] === null || (int)$row['last_used'] < $now - 60) db()->prepare('UPDATE api_keys SET last_used = ? WHERE id = ?')->execute([$now, $row['id']]);
+    touch_user((int)$row['user_id']);
+    return (int)$row['user_id'];
 }
 
 function new_api_key(): string
 {
     return 'ck_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+}
+
+const API_KEYS_MAX = 20; // per account
+const API_KEY_LABEL_MAX = 40;
+
+/** An account's API keys, oldest first: {id, label, prefix, created_at, last_used}. The keys themselves are never stored. */
+function api_keys(int $uid): array
+{
+    $st = db()->prepare('SELECT id, label, prefix, created_at, last_used FROM api_keys WHERE user_id = ? ORDER BY id');
+    $st->execute([$uid]);
+    return array_map(fn($r) => ['id' => (int)$r['id'], 'label' => $r['label'], 'prefix' => $r['prefix'], 'created_at' => (int)$r['created_at'],
+        'last_used' => $r['last_used'] === null ? null : (int)$r['last_used']], $st->fetchAll());
+}
+
+function api_key_label($v): string
+{
+    if ($v === null) return '';
+    if (!is_string($v)) fail(400, 'Invalid label');
+    $v = trim((string)preg_replace('/[\x00-\x1f\x7f]/u', '', $v));
+    if (mb_strlen($v) > API_KEY_LABEL_MAX) fail(400, 'Label: at most ' . API_KEY_LABEL_MAX . ' characters');
+    return $v;
+}
+
+/** New key for the account; returns the plain key (shown once). */
+function api_key_create(int $uid, string $label): string
+{
+    $pdo = db();
+    $pdo->exec('BEGIN IMMEDIATE');
+    $st = $pdo->prepare('SELECT COUNT(*) FROM api_keys WHERE user_id = ?');
+    $st->execute([$uid]);
+    if ((int)$st->fetchColumn() >= API_KEYS_MAX) {
+        $pdo->exec('ROLLBACK');
+        fail(409, 'At most ' . API_KEYS_MAX . ' API keys per account');
+    }
+    $key = new_api_key();
+    $pdo->prepare('INSERT INTO api_keys (user_id, label, key_hash, prefix, created_at) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$uid, $label === '' ? 'Key' : $label, hash('sha256', $key), substr($key, 0, 7), time()]);
+    $pdo->exec('COMMIT');
+    return $key;
+}
+
+/** Replace a key of the account with a new one (same label); the old one stops working. Returns the plain key and the label. */
+function api_key_rotate(int $uid, int $keyId): array
+{
+    $st = db()->prepare('SELECT label FROM api_keys WHERE id = ? AND user_id = ?');
+    $st->execute([$keyId, $uid]);
+    $label = $st->fetchColumn();
+    if ($label === false) fail(404, 'No such API key');
+    $key = new_api_key();
+    db()->prepare('UPDATE api_keys SET key_hash = ?, prefix = ?, created_at = ?, last_used = NULL WHERE id = ?')
+        ->execute([hash('sha256', $key), substr($key, 0, 7), time(), $keyId]);
+    return [$key, (string)$label];
+}
+
+/** Delete a key of the account; returns its label. */
+function api_key_revoke(int $uid, int $keyId): string
+{
+    $st = db()->prepare('SELECT label FROM api_keys WHERE id = ? AND user_id = ?');
+    $st->execute([$keyId, $uid]);
+    $label = $st->fetchColumn();
+    if ($label === false) fail(404, 'No such API key');
+    db()->prepare('DELETE FROM api_keys WHERE id = ?')->execute([$keyId]);
+    return (string)$label;
+}
+
+function key_id(array $in, string $k = 'key_id'): int
+{
+    $id = $in[$k] ?? null;
+    if (!is_int($id)) fail(400, "Invalid $k");
+    return $id;
+}
+
+const AVATAR_MAX_BYTES = 65_536;
+const AVATAR_MAX_PX = 256;
+const AVATAR_TYPES = [IMAGETYPE_WEBP => 'image/webp', IMAGETYPE_JPEG => 'image/jpeg', IMAGETYPE_PNG => 'image/png'];
+
+/** Store a profile picture (base64 WebP/JPEG/PNG, at most 256 px and 64 KiB; the browser shrinks it first). */
+function avatar_store(int $uid, $b64): void
+{
+    if (!is_string($b64) || $b64 === '') fail(400, 'Missing picture');
+    if (strlen($b64) > AVATAR_MAX_BYTES * 2) fail(413, 'Picture too large');
+    $bytes = base64_decode($b64, true);
+    if ($bytes === false || $bytes === '') fail(400, 'Invalid picture');
+    if (strlen($bytes) > AVATAR_MAX_BYTES) fail(413, 'Picture too large');
+    $info = @getimagesizefromstring($bytes);
+    if (!$info || !isset(AVATAR_TYPES[$info[2]])) fail(400, 'Picture must be WebP, JPEG or PNG');
+    if ($info[0] < 1 || $info[1] < 1 || $info[0] > AVATAR_MAX_PX || $info[1] > AVATAR_MAX_PX) fail(400, 'Picture must be at most ' . AVATAR_MAX_PX . ' px');
+    $st = db()->prepare('UPDATE users SET avatar = ?, avatar_type = ?, avatar_v = avatar_v + 1 WHERE id = ?');
+    $st->bindValue(1, $bytes, PDO::PARAM_LOB);
+    $st->bindValue(2, AVATAR_TYPES[$info[2]]);
+    $st->bindValue(3, $uid, PDO::PARAM_INT);
+    $st->execute();
+}
+
+function avatar_clear(int $uid): void
+{
+    db()->prepare('UPDATE users SET avatar = NULL, avatar_type = NULL, avatar_v = avatar_v + 1 WHERE id = ?')->execute([$uid]);
 }
 
 function client_ip(): string

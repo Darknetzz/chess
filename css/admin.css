@@ -74,3 +74,15 @@ a.btn-like[hidden] { display: none; }
 
 /* Users: long display names (up to 40 characters) wrap instead of widening the table. */
 #users-table td.u-name { min-width: 8em; max-width: 14em; overflow-wrap: anywhere; }
+
+/* Edit dialog: one section per setting of the account. */
+dialog.edit-dialog { width: min(560px, 94vw); }
+.edit-dialog .edit-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.edit-dialog .edit-head h2 { margin: 0; }
+.edit-dialog section { padding: 10px 0; border-top: 1px solid var(--border); }
+.edit-dialog h3 { margin: 0 0 6px; font-size: 14px; }
+.edit-dialog .hint-text { margin: 6px 0 0; }
+.edit-dialog .edit-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.edit-dialog .edit-row input { flex: 1; min-width: 12em; }
+.edit-dialog .edit-msg { min-height: 1.4em; margin: 6px 0; font-size: 13px; }
+.edit-dialog .edit-msg.bad { color: #b33a3a; }

@@ -5,7 +5,9 @@ import { esc, endText } from './util.js';
 import { confirmDialog, alertDialog } from './dialog.js';
 import { initNav } from './nav.js';
 import { api } from './api.js';
-import { initProfile } from './profile.js';
+import { initProfile, fileToAvatar } from './profile.js';
+import { initApiKeys } from './apikeys.js';
+import { avatarHtml, noteAvatar } from './avatar.js';
 
 const API = new URL('../api/', import.meta.url);
 const ROOT = new URL('../', import.meta.url);
@@ -259,7 +261,7 @@ loaders.users = async () => {
   const rows = users.map((u) => ({ ...u, online: byName.get(u.username.toLowerCase()) || null }));
   const known = new Set(users.map((u) => u.username.toLowerCase()));
   // Usernames still on games but without an account (deleted accounts).
-  for (const p of players) if (!known.has(p.user.toLowerCase())) rows.push({ id: null, username: p.user, name: null, online: p, created_at: null, last_seen: null, saved_games: 0, api_key: false, avatar: 0 });
+  for (const p of players) if (!known.has(p.user.toLowerCase())) rows.push({ id: null, username: p.user, name: null, online: p, created_at: null, last_seen: null, saved_games: 0, api_keys: 0, avatar: 0 });
   if (!tables.users) {
     tables.users = new DataTable('#users-table', {
       data: [],
@@ -275,7 +277,7 @@ loaders.users = async () => {
         { title: 'Created', data: (r) => r.online?.created ?? 0, className: 'dt-right' },
         { title: 'Last played', data: (r) => r.online?.last ?? null, render: (v, t) => (t === 'display' ? fmtDay(v) : v ?? 0) },
         { title: 'Saved', data: 'saved_games', className: 'dt-right' },
-        { title: 'Key', data: 'api_key', render: (v, t) => (t === 'display' ? (v ? icon('key-round') : '') : +v) },
+        { title: 'Keys', data: 'api_keys', className: 'dt-right', render: (v, t) => (t === 'display' ? (v ? `${icon('key-round')} ${v}` : '') : v) },
         { title: '', data: null, orderable: false, className: 'dt-right', render: (v, t, r) => userActions(r) },
       ],
     });
@@ -294,13 +296,10 @@ function userBadges(r) {
 }
 
 function userActions(r) {
-  const b = [btn('games', 'history', 'Their games')];
+  const b = [];
+  if (r.id !== null) b.push(btn('edit', 'user-pen', 'Edit: display name, password, picture, bot account, API keys'));
+  b.push(btn('games', 'history', 'Their games'));
   if (r.id !== null) {
-    b.push(btn('rename', 'pencil', 'Change display name'));
-    b.push(btn('password', 'key-round', 'Set a new password'));
-    if (r.api_key) b.push(btn('apikey', 'ban', 'Revoke API key'));
-    if (r.avatar) b.push(btn('avatar', 'image-off', 'Remove picture'));
-    b.push(r.bot ? btn('unbot', 'user', 'Not a bot account') : btn('makebot', 'bot', 'Mark as a bot account'));
     if (r.username.toLowerCase() !== me) {
       if (r.admin !== 'env' && !r.banned_at) b.push(r.admin ? btn('unadmin', 'shield-off', 'Take away admin rights') : btn('makeadmin', 'shield-check', 'Make admin'));
       if (!r.admin) b.push(r.banned_at ? btn('unban', 'undo-2', 'Lift the ban') : btn('ban', 'ban', 'Ban'));
@@ -310,31 +309,13 @@ function userActions(r) {
   return `<div class="acts">${b.join('')}</div>`;
 }
 
-let pwTarget = null;
 let banTarget = null;
-let nameTarget = null;
 $('#users-table').on('click', 'button[data-act]', async (e) => {
   const r = tables.users.row(e.currentTarget.closest('tr')).data();
   const act = e.currentTarget.dataset.act;
   try {
     if (act === 'games') return gamesOf(r.username);
-    if (act === 'password') {
-      pwTarget = r;
-      $('#pw-user').text(r.username);
-      $('#pw-input').val('');
-      $('#pw-error').text('');
-      document.getElementById('pw-modal').showModal();
-      return;
-    }
-    if (act === 'rename') {
-      nameTarget = r;
-      $('#name-user').text(r.username);
-      $('#name-input').val(r.name || '').attr('placeholder', r.username);
-      $('#name-error').text('');
-      document.getElementById('name-modal').showModal();
-      $('#name-input').trigger('select');
-      return;
-    }
+    if (act === 'edit') return openEdit(r.id);
     if (act === 'ban') {
       banTarget = r;
       $('#ban-user').text(r.username);
@@ -345,16 +326,11 @@ $('#users-table').on('click', 'button[data-act]', async (e) => {
     }
     const call = {
       makeadmin: ['admin', { admin: true }], unadmin: ['admin', { admin: false }], unban: ['ban', { banned: false }],
-      makebot: ['bot', { bot: true }], unbot: ['bot', { bot: false }],
     }[act];
     const ask = {
       makeadmin: `Make ${r.username} an admin? They get this page, including user management and settings.`,
       unadmin: `Take away ${r.username}'s admin rights?`,
       unban: `Lift the ban on ${r.username}?`,
-      makebot: `Mark ${r.username} as a bot account? It can then play by API key, and its games from now on are rated on the Bots ladder.`,
-      unbot: `${r.username} is not a bot? Its games from now on are rated with people again.`,
-      apikey: `Revoke ${r.username}'s API key? Agents using it lose access to their saved games.`,
-      avatar: `Remove ${r.username}'s picture?`,
       logout: `Log ${r.username} out on every device?`,
       delete: `Delete the account ${r.username}? Its settings, picture and saved games are deleted and the name can't be registered again. Its online games stay, so ratings don't change; void them separately if needed.`,
     }[act];
@@ -365,19 +341,7 @@ $('#users-table').on('click', 'button[data-act]', async (e) => {
     fail(err);
   }
 });
-$('#pw-cancel').on('click', () => document.getElementById('pw-modal').close());
 $('#ban-cancel').on('click', () => document.getElementById('ban-modal').close());
-$('#name-cancel').on('click', () => document.getElementById('name-modal').close());
-$('#name-form').on('submit', async (e) => {
-  e.preventDefault();
-  try {
-    await php('name', { method: 'POST', body: { id: nameTarget.id, name: $('#name-input').val() } });
-    document.getElementById('name-modal').close();
-    loaders.users();
-  } catch (err) {
-    $('#name-error').text(err.message);
-  }
-});
 $('#ban-form').on('submit', async (e) => {
   e.preventDefault();
   try {
@@ -405,14 +369,97 @@ $('#create-form').on('submit', async (e) => {
     $('#create-error').text(err.message);
   }
 });
-$('#pw-form').on('submit', async (e) => {
-  e.preventDefault();
+// ---------- edit dialog: display name, password, picture, bot account, API keys ----------
+let editing = null; // account in the Edit dialog
+let editChanged = false; // reload the Users table when it closes
+const editMsg = (text, bad = false) => $('#edit-msg').text(text).toggleClass('bad', bad);
+const editKeys = initApiKeys(document.getElementById('edit-keys'), {
+  create: (label) => php('key_create', { method: 'POST', body: { id: editing.id, label } }),
+  rotate: (keyId) => php('key_rotate', { method: 'POST', body: { id: editing.id, key_id: keyId } }),
+  revoke: (keyId) => php('key_revoke', { method: 'POST', body: { id: editing.id, key_id: keyId } }),
+}, { onChange: () => (editChanged = true) });
+
+function renderEditHead() {
+  noteAvatar(editing.username, editing.avatar);
+  $('#edit-avatar').html(avatarHtml({ name: editing.username, user: editing.username }, 'lg', false));
+  $('#edit-avatar-clear').prop('disabled', !editing.avatar);
+}
+
+async function openEdit(id) {
+  let u;
   try {
-    await php('password', { method: 'POST', body: { id: pwTarget.id, password: $('#pw-input').val() } });
-    document.getElementById('pw-modal').close();
-  } catch (err) {
-    $('#pw-error').text(err.message);
+    u = await php(`user&id=${id}`);
+  } catch (e) {
+    return fail(e);
   }
+  editing = u;
+  editChanged = false;
+  editKeys.load(u.keys);
+  $('#edit-user').text(u.username);
+  $('#edit-name').val(u.name || '').attr('placeholder', u.username);
+  $('#edit-pw').val('');
+  $('#edit-bot').prop('checked', u.bot);
+  editMsg('');
+  renderEditHead();
+  document.getElementById('edit-modal').showModal();
+}
+
+/** One change of the account: runs work, reports in the dialog, and marks the table for a reload. */
+async function editDo(work, done) {
+  editMsg('Saving…');
+  try {
+    await work();
+    editChanged = true;
+    editMsg(done);
+    return true;
+  } catch (err) {
+    editMsg(err.message, true);
+    return false;
+  }
+}
+
+$('#edit-name-form').on('submit', async (e) => {
+  e.preventDefault();
+  let name = null;
+  if (await editDo(async () => ({ name } = await php('name', { method: 'POST', body: { id: editing.id, name: $('#edit-name').val() } })), 'Display name saved.')) {
+    $('#edit-name').val(name || '');
+  }
+});
+$('#edit-pw-form').on('submit', async (e) => {
+  e.preventDefault();
+  if (await editDo(() => php('password', { method: 'POST', body: { id: editing.id, password: $('#edit-pw').val() } }), 'Password set; the account is logged out everywhere.')) {
+    $('#edit-pw').val('');
+  }
+});
+$('#edit-upload').on('click', () => $('#edit-file').trigger('click'));
+$('#edit-file').on('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  await editDo(async () => {
+    const r = await php('avatar', { method: 'POST', body: { id: editing.id, avatar: await fileToAvatar(file) } });
+    editing.avatar = r.avatar;
+    renderEditHead();
+  }, 'Picture saved.');
+});
+$('#edit-avatar-clear').on('click', async () => {
+  if (!(await confirmDialog(`Remove ${editing.username}'s picture?`, { ok: 'Remove' }))) return;
+  await editDo(async () => {
+    const r = await php('avatar', { method: 'POST', body: { id: editing.id } });
+    editing.avatar = r.avatar;
+    renderEditHead();
+  }, 'Picture removed.');
+});
+$('#edit-bot').on('change', async (e) => {
+  const on = e.currentTarget.checked;
+  const ok = await editDo(() => php('bot', { method: 'POST', body: { id: editing.id, bot: on } }),
+    on ? 'Marked as a bot account: rated on the Bots ladder from its next game.' : 'No longer a bot account: rated with people from its next game.');
+  if (!ok) e.currentTarget.checked = !on;
+});
+$('#edit-close').on('click', () => document.getElementById('edit-modal').close());
+$('#edit-modal').on('close', () => {
+  editing = null;
+  if (editChanged) loaders.users();
 });
 
 // ---------- settings ----------

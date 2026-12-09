@@ -84,7 +84,7 @@ export const ALL_TOOLS = [
         pgn: str('Start from a PGN game (mainline; a [FEN] tag is honoured): its final position, or the one after "ply" moves', { maxLength: 60000 }),
         from_game_id: str('Start from an earlier game on this server (finished or not): its final position, or the one after "ply" moves', { pattern: '^[A-Za-z0-9]{10}$' }),
         library_game_id: int('Start from a game saved in the user\'s web-app library (ids from list_library_games)', 1),
-        library_key: str('API key of the user\'s web-app account (Account → API key). Only with library_game_id; optional when the server has a default'),
+        library_key: str('API key of the user\'s web-app account (Settings → API keys). Only with library_game_id; optional when the server has a default'),
         ply: int('With pgn / from_game_id / library_game_id: start after this many plies (half-moves) of that game. Default: all of them', 0),
       },
       additionalProperties: false,
@@ -187,7 +187,7 @@ export const ALL_TOOLS = [
     title: 'List saved chess games',
     description:
       "List saved chess games in the user's web-app account (My games): id, date, players, result, length. Use an id as create_game library_game_id. " +
-      'Needs the account\'s API key (Account → API key in the web app) unless the server has a default.',
+      'Needs the account\'s API key (Settings → API keys in the web app) unless the server has a default.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -242,7 +242,7 @@ const KEY_RE = /^ck_[A-Za-z0-9_-]{20,100}$/;
  */
 export async function libraryFetch(base, key, query = {}) {
   if (typeof key !== 'string' || !KEY_RE.test(key)) {
-    throw { status: 400, code: 'invalid_library_key', message: 'A web-app API key is required ("ck_…", from Account → API key in the web app)' };
+    throw { status: 400, code: 'invalid_library_key', message: 'A web-app API key is required ("ck_…", from Settings → API keys in the web app)' };
   }
   const root = new URL(base);
   if (!root.pathname.endsWith('/')) root.pathname += '/';

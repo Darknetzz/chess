@@ -1,7 +1,7 @@
-// Login / register / logout, the top navbar's account menu and the API key (in Settings). Hidden entirely when the API isn't available.
+// Login / register / logout, the top navbar's account menu and the API keys (in Settings). Hidden entirely when the API isn't available.
 /* global $ */
 import { api } from './api.js';
-import { confirmDialog } from './dialog.js';
+import { initApiKeys } from './apikeys.js';
 import { initNav } from './nav.js';
 
 /**
@@ -19,7 +19,6 @@ export function initAccount({ onLogin, beforeLogout, onLogout, nav: navOpts }) {
     nav.render(api.user, api.available);
     $('#apikey-fieldset').prop('hidden', !api.user);
     $('#account-bot').prop('checked', !!api.user?.bot);
-    keyState();
     $('#register-submit').prop('hidden', !api.registration);
   }
 
@@ -73,46 +72,23 @@ export function initAccount({ onLogin, beforeLogout, onLogout, nav: navOpts }) {
 
   const nav = initNav({ ...navOpts, onLogin: openLogin, onLogout: logout });
 
-  // Read-only API key for the chess MCP (saved games), in Settings. The plain key is only ever shown right after creating it.
-  function keyState() {
-    const has = !!api.user?.apiKey;
-    $('#apikey-state').text(has ? 'A key is active.' : 'No key yet.');
-    $('#apikey-create .lbl').text(has ? 'Replace key' : 'Create key');
-    $('#apikey-revoke').prop('disabled', !has);
-  }
-  /** Settings is opening: forget a key shown last time. */
-  function resetKey() {
+  // API keys (Settings): list, create, rotate, revoke. A plain key is only ever shown right after it is made.
+  const keys = initApiKeys(document.getElementById('apikeys'), {
+    create: (label) => api.createApiKey(label),
+    rotate: (id) => api.rotateApiKey(id),
+    revoke: (id) => api.revokeApiKey(id),
+  }, { who: 'your', onChange: (list) => api.user && (api.user.apiKeys = list.length) });
+  /** Settings is opening: load the keys and forget a key shown last time. */
+  async function resetKey() {
     $('#apikey-error').text('');
-    $('#apikey-row').prop('hidden', true);
-    $('#apikey-value').val('');
-    keyState();
+    if (!api.user) return;
+    keys.load([]);
+    try {
+      keys.load((await api.listApiKeys()).keys);
+    } catch (err) {
+      $('#apikey-error').text(err.message || String(err));
+    }
   }
-  $('#apikey-create').on('click', async () => {
-    if (api.user?.apiKey && !(await confirmDialog('Replace the key? The old one stops working.', { ok: 'Replace' }))) return;
-    try {
-      const { key } = await api.createApiKey();
-      api.user.apiKey = true;
-      keyState();
-      $('#apikey-state').text('New key — copy it now, it is not shown again:');
-      $('#apikey-value').val(key);
-      $('#apikey-row').prop('hidden', false);
-      $('#apikey-error').text('');
-    } catch (err) {
-      $('#apikey-error').text(err.message || String(err));
-    }
-  });
-  $('#apikey-revoke').on('click', async () => {
-    if (!(await confirmDialog('Revoke the key? Anything using it loses access.', { ok: 'Revoke' }))) return;
-    try {
-      await api.revokeApiKey();
-      api.user.apiKey = false;
-      $('#apikey-row').prop('hidden', true);
-      $('#apikey-value').val('');
-      keyState();
-    } catch (err) {
-      $('#apikey-error').text(err.message || String(err));
-    }
-  });
 
   // Bot account: a program plays it with the API key; its games are rated on the bots ladder.
   $('#account-bot').on('change', async (e) => {
