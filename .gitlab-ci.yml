@@ -27,6 +27,8 @@ lint-node:
   image: node:26.13.1-alpine
   script:
     - for f in bot/*.mjs; do node --check "$f"; done
+    # Every local module the server imports must be copied into the bot image (bot/Dockerfile).
+    - for m in $(grep -ho "from '\./[a-z0-9-]*\.mjs'" bot/server.mjs bot/mcp.mjs bot/mcp-core.mjs bot/engine.mjs bot/anticheat.mjs | sed "s/from '\.\/\(.*\)'/\1/" | sort -u); do grep -q "bot/$m" bot/Dockerfile || { echo "bot/$m is missing from bot/Dockerfile"; exit 1; }; done
 
 test-node:
   stage: test
