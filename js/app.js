@@ -999,9 +999,21 @@ function changeSettings(patch) {
 }
 
 const settingsUi = initSettingsUi({ get: () => state.settings, onChange: changeSettings });
+/** Settings dialog, with the account's API key section reset (a key shown last time is not shown again). */
+function openSettings() {
+  account.resetKey();
+  settingsUi.open();
+}
 
 // ---- Account & library ---------------------------------------------------------
 const account = initAccount({
+  // Top navbar: Play = the board, Stats = the main menu (ratings, leaderboard, live games, results).
+  nav: {
+    onPlay: () => menu.close(),
+    onStats: () => menu.open(),
+    onProfile: (user) => profile.open(user),
+    onSettings: () => openSettings(),
+  },
   async onLogin(user) {
     await flushSave(); // finish guest saves into the local list first
     const server = Settings.sanitize(user.settings);
@@ -1086,11 +1098,10 @@ const menu = initMenu({
   onResume: (rec) => resumeLocal(rec),
   onNewGame: () => askNewGame(),
   onLibrary: () => library.open(),
-  onSettings: () => settingsUi.open(),
+  onSettings: () => openSettings(),
   onLogin: () => $('#login-btn').trigger('click'),
 });
 const toggleMenu = () => (menu.isOpen() ? menu.close() : menu.open());
-$('#menu-btn').on('click', toggleMenu);
 $('.brand').on('click', (e) => {
   if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; // new tab/window: follow the link
   e.preventDefault();
@@ -1441,7 +1452,7 @@ $('#replay-continue').on('click', continueFromHere);
 $('#replay-exit').on('click', () => exitReplay());
 
 $('#games-btn').on('click', () => library.open());
-$('#settings-btn').on('click', () => settingsUi.open());
+$('#settings-btn').on('click', () => openSettings());
 
 // version.json is written by the pre-commit hook (.githooks); if missing the line stays hidden.
 fetch('version.json', { cache: 'no-store' })
@@ -1493,7 +1504,7 @@ $(document).on('keydown', (e) => {
   else if (k === 'e') toggleEvalBar();
   else if (k === 'n' && !state.replay) askNewGame();
   else if (k === 'g') library.open();
-  else if (k === 's') settingsUi.open();
+  else if (k === 's') openSettings();
   else if (k === ' ' && state.replay) toggleAutoplay();
   else if (k === 'escape' && state.replay) exitReplay();
   else if (k === 'escape' && pendingMove) cancelPending();
@@ -2171,8 +2182,16 @@ api.init().then((user) => {
 }).finally(() => {
   if (!remote) hideLoader(); // account settings (board theme etc.) applied first
 });
+// Navbar links from other pages (admin): ?view=play (the board), stats (the main menu) or settings. Dropped from the address bar.
+const view = new URLSearchParams(location.search).get('view');
+if (view) {
+  const q = new URLSearchParams(location.search);
+  q.delete('view');
+  history.replaceState(null, '', location.pathname + (q.size ? `?${q}` : '') + location.hash);
+  if (view === 'settings') openSettings();
+}
 // The main menu greets a plain visit; game, profile and local-game links go straight to the board.
-if (!remote && !location.hash && !resumeAfterInit && !new URLSearchParams(location.search).has('player')) menu.open();
+if (!remote && !location.hash && !resumeAfterInit && !new URLSearchParams(location.search).has('player') && view !== 'play' && view !== 'settings') menu.open();
 if (remote) remoteStart(); // hides the loader once the game is fetched
 else if (location.hash === '#analysis' || location.hash === '#stockfish') {
   // A local game (analysis board / Stockfish with free undo) chosen while in an online game: fresh local board.

@@ -1,10 +1,10 @@
 /* Admin page (admin.html); builds on style.css. */
 body.admin { min-height: 100vh; }
-.admin-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--accent); margin-right: auto; }
 .admin-main { max-width: 1400px; margin: 0 auto; padding: 16px; }
 .admin-denied { padding: 24px; text-align: center; }
 
 .admin-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.admin-tabs [role=tab] { display: inline-flex; align-items: center; gap: 6px; }
 .admin-tabs [role=tab][aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .admin-pane { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
 .admin-pane h3 { margin: 20px 0 8px; font-size: 15px; }

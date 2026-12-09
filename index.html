@@ -27,14 +27,22 @@
     <span class="spinner"></span>
   </div>
   <header class="topbar" id="topbar">
-    <button type="button" id="menu-btn" class="menu-btn" title="Main menu (M)" aria-label="Main menu" aria-pressed="false"><i data-icon="house"></i></button>
-    <a class="brand" href="./" title="Main menu"><img src="img/logo.svg" alt="" width="26" height="26"><span>Chess</span></a>
+    <a class="brand" href="./" title="Chess"><img src="img/logo.svg" alt="" width="26" height="26"><span>Chess</span></a>
+    <nav class="mainnav" aria-label="Main">
+      <a href="./?view=play" data-nav="play" title="The board"><i data-icon="chess-king"></i><span class="lbl">Play</span></a>
+      <a href="./?view=stats" data-nav="stats" title="Ratings, leaderboard, live games and results (M)"><i data-icon="chart-column"></i><span class="lbl">Stats</span></a>
+      <a href="admin.html" data-nav="admin" title="Admin page" hidden><i data-icon="shield"></i><span class="lbl">Admin</span></a>
+    </nav>
     <div class="account" id="account">
-      <span id="account-avatar" class="account-avatar"></span><span id="account-name" class="account-name"></span>
       <button type="button" id="login-btn" class="link" title="Log in" hidden><i data-icon="log-in"></i><span class="lbl">Log in</span></button>
-      <a id="admin-link" class="link" href="admin.html" title="Admin page" hidden><i data-icon="shield"></i></a>
-      <button type="button" id="apikey-btn" class="link" title="API key (lets the chess MCP read My games)" hidden><i data-icon="key-round"></i></button>
-      <button type="button" id="logout-btn" class="link" title="Log out" hidden><i data-icon="log-out"></i><span class="lbl">Log out</span></button>
+      <button type="button" id="user-btn" class="user-btn" popovertarget="user-menu" aria-haspopup="menu" title="Account" hidden>
+        <span id="account-avatar" class="account-avatar"></span><span id="account-name" class="account-name"></span><i data-icon="chevron-down"></i>
+      </button>
+      <div id="user-menu" class="menu user-menu" popover role="menu">
+        <button type="button" id="um-profile" role="menuitem"><i data-icon="user"></i><span class="lbl">Profile</span></button>
+        <button type="button" id="um-settings" role="menuitem"><i data-icon="settings"></i><span class="lbl">Settings</span></button>
+        <button type="button" id="logout-btn" role="menuitem"><i data-icon="log-out"></i><span class="lbl">Log out</span></button>
+      </div>
     </div>
   </header>
   <main class="layout">
@@ -361,18 +369,6 @@
     </form>
   </dialog>
 
-  <dialog id="apikey-modal" class="apikey-dialog">
-    <h2><i data-icon="key-round"></i>API key</h2>
-    <p class="muted">Read-only access to <b>My games</b> for the chess MCP server (<code>list_library_games</code>, <code>create_game</code> with <code>library_game_id</code>). It can't change your saved games, but it does name your account: an agent using it can get new tokens (<code>recover_token</code>) for games it created with it. Shown once; creating a new key replaces the old one.</p>
-    <p id="apikey-state"></p>
-    <div class="copy-row" id="apikey-row" hidden><input id="apikey-value" readonly><button type="button" data-copy="#apikey-value" title="Copy"><i data-icon="copy"></i></button></div>
-    <p id="apikey-error" class="modal-error"></p>
-    <div class="buttons three">
-      <button type="button" id="apikey-create"><i data-icon="key-round"></i><span class="lbl">Create key</span></button>
-      <button type="button" id="apikey-revoke"><i data-icon="x"></i><span class="lbl">Revoke</span></button>
-      <button type="button" id="apikey-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
-    </div>
-  </dialog>
 
   <dialog id="profile-modal" class="profile-dialog">
     <div class="profile-head">
@@ -491,6 +487,17 @@
             <option value="dark">Dark</option>
           </select>
         </label>
+      </fieldset>
+      <fieldset class="apikey-fieldset" id="apikey-fieldset" hidden>
+        <legend><i data-icon="key-round"></i>API key</legend>
+        <p class="muted">Read-only access to <b>My games</b> for the chess MCP server (<code>list_library_games</code>, <code>create_game</code> with <code>library_game_id</code>). It can't change your saved games, but it does name your account: an agent using it can get new tokens (<code>recover_token</code>) for games it created with it. Shown once; creating a new key replaces the old one.</p>
+        <p id="apikey-state"></p>
+        <div class="copy-row" id="apikey-row" hidden><input id="apikey-value" readonly><button type="button" data-copy="#apikey-value" title="Copy"><i data-icon="copy"></i></button></div>
+        <p id="apikey-error" class="modal-error"></p>
+        <div class="buttons">
+          <button type="button" id="apikey-create"><i data-icon="key-round"></i><span class="lbl">Create key</span></button>
+          <button type="button" id="apikey-revoke"><i data-icon="x"></i><span class="lbl">Revoke</span></button>
+        </div>
       </fieldset>
     </form>
     <p id="settings-msg" class="modal-error"></p>

@@ -3,6 +3,7 @@
 import { icon, hydrateIcons } from './icons.js';
 import { esc, endText } from './util.js';
 import { confirmDialog, alertDialog } from './dialog.js';
+import { initNav } from './nav.js';
 
 const API = new URL('../api/', import.meta.url);
 const ROOT = new URL('../', import.meta.url);
@@ -498,6 +499,13 @@ function debounce(fn, ms) {
 
 // ---------- start ----------
 hydrateIcons();
+// Shared navbar: Play / Stats / Profile / Settings are links into the main page; logging out goes back there.
+const nav = initNav({
+  async onLogout() {
+    await req('auth.php?a=logout', { method: 'POST', body: {} }).catch(() => {});
+    location.href = './';
+  },
+});
 (async () => {
   let who;
   try {
@@ -506,6 +514,7 @@ hydrateIcons();
     who = null;
   }
   const user = who?.user;
+  nav.render(user, !!who);
   if (!user?.admin) {
     $('#admin-denied').html(user
       ? `Signed in as <b>${esc(user.username)}</b>, which is not an admin. Admins are listed in <code>CHESS_ADMIN_USERS</code>.`
@@ -513,7 +522,6 @@ hydrateIcons();
     return;
   }
   me = user.username.toLowerCase();
-  $('#admin-user').text(user.username);
   $('#admin-app').prop('hidden', false);
   const start = location.hash.slice(1);
   showTab(loaders[start] ? start : 'overview');

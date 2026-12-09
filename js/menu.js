@@ -169,7 +169,6 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
     setButton($('#menu-continue'), null, canContinue() ? 'Continue game' : 'Go to the board');
     $menu.prop('hidden', false);
     document.body.classList.add('menu-open');
-    $('#menu-btn').attr('aria-pressed', 'true');
     refresh();
     clearInterval(timer);
     timer = setInterval(() => document.visibilityState === 'visible' && refresh(), REFRESH_MS);
@@ -181,7 +180,6 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
     gameUrl = null;
     $menu.prop('hidden', true);
     document.body.classList.remove('menu-open');
-    $('#menu-btn').attr('aria-pressed', 'false');
     clearInterval(timer);
     timer = null;
   }

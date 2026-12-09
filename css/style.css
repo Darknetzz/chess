@@ -394,6 +394,8 @@ dialog.wide-dialog { width: min(760px, 94vw); }
 dialog.apikey-dialog { width: min(460px, 92vw); }
 dialog.apikey-dialog p { margin: 0 0 8px; font-size: 13px; }
 dialog .group { margin-bottom: 8px; }
+.settings .apikey-fieldset { grid-column: 1 / -1; }
+.settings .apikey-fieldset p { margin: 0; font-size: 13px; }
 
 /* Settings */
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
@@ -535,6 +537,7 @@ button[hidden] { display: none; }
 .net-offer.mine { border-color: var(--border); color: var(--muted); }
 .net-share { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .copy-row { display: flex; gap: 4px; }
+.copy-row[hidden] { display: none; }
 .copy-row input { flex: 1; min-width: 0; font: 12px ui-monospace, monospace; }
 .copy-row button { flex: none; padding-inline: 8px; }
 #newgame-modal { width: min(420px, 92vw); }
@@ -689,13 +692,25 @@ dialog.profile-dialog { width: min(560px, 94vw); }
   border-bottom: 1px solid var(--border);
   background: var(--panel);
 }
-.menu-btn { padding: 6px 8px; }
-.menu-btn[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--btn)); }
-.brand { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 20px; font-weight: 700; text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: 8px; margin-right: 10px; color: var(--text); font-size: 20px; font-weight: 700; text-decoration: none; }
+/* Main nav: Play / Stats / Admin. Active: Stats while the main menu is open, Play otherwise; Admin on the admin page. */
+.mainnav { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.mainnav a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px; color: var(--muted); font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.mainnav a[hidden] { display: none; }
+.mainnav a:hover { background: var(--btn-hover); color: var(--text); }
+body:not(.admin):not(.menu-open) .mainnav [data-nav=play],
+body.menu-open .mainnav [data-nav=stats],
+body.admin .mainnav [data-nav=admin] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .topbar .account { margin-left: auto; font-size: 14px; }
-@media (max-width: 520px) {
-  .topbar { padding: 0 10px; gap: 8px; }
-  .topbar .account .lbl { display: none; }
+.user-btn { display: inline-flex; align-items: center; gap: 8px; padding: 4px 8px 4px 4px; border-color: transparent; background: none; }
+.user-btn:hover:not(:disabled) { background: var(--btn-hover); }
+.user-btn[hidden] { display: none; }
+.user-btn .account-name { color: var(--text); font-weight: 600; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-btn > .icon { width: 1em; height: 1em; color: var(--muted); }
+.user-menu button { justify-content: flex-start; }
+@media (max-width: 620px) {
+  .topbar { padding: 0 10px; gap: 6px; }
+  .brand span, .mainnav .lbl, .topbar .account .lbl, .user-btn .account-name { display: none; }
 }
 
 /* ---- Main menu --------------------------------------------------------- */

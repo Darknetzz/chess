@@ -27,10 +27,25 @@
   <script type="module" src="js/admin.js"></script>
 </head>
 <body class="admin">
-  <header class="topbar">
-    <a class="brand" href="./" title="Back to the board"><img src="img/logo.svg" alt="" width="26" height="26"><span>Chess</span></a>
-    <span class="admin-title"><i data-icon="shield"></i> Admin</span>
-    <div class="account"><span id="admin-user" class="account-name"></span></div>
+  <!-- Same top navbar as index.html (js/nav.js). -->
+  <header class="topbar" id="topbar">
+    <a class="brand" href="./" title="Chess"><img src="img/logo.svg" alt="" width="26" height="26"><span>Chess</span></a>
+    <nav class="mainnav" aria-label="Main">
+      <a href="./?view=play" data-nav="play" title="The board"><i data-icon="chess-king"></i><span class="lbl">Play</span></a>
+      <a href="./?view=stats" data-nav="stats" title="Ratings, leaderboard, live games and results"><i data-icon="chart-column"></i><span class="lbl">Stats</span></a>
+      <a href="admin.html" data-nav="admin" title="Admin page" hidden><i data-icon="shield"></i><span class="lbl">Admin</span></a>
+    </nav>
+    <div class="account" id="account">
+      <button type="button" id="login-btn" class="link" title="Log in" hidden><i data-icon="log-in"></i><span class="lbl">Log in</span></button>
+      <button type="button" id="user-btn" class="user-btn" popovertarget="user-menu" aria-haspopup="menu" title="Account" hidden>
+        <span id="account-avatar" class="account-avatar"></span><span id="account-name" class="account-name"></span><i data-icon="chevron-down"></i>
+      </button>
+      <div id="user-menu" class="menu user-menu" popover role="menu">
+        <button type="button" id="um-profile" role="menuitem"><i data-icon="user"></i><span class="lbl">Profile</span></button>
+        <button type="button" id="um-settings" role="menuitem"><i data-icon="settings"></i><span class="lbl">Settings</span></button>
+        <button type="button" id="logout-btn" role="menuitem"><i data-icon="log-out"></i><span class="lbl">Log out</span></button>
+      </div>
+    </div>
   </header>
 
   <main class="admin-main">
@@ -38,12 +53,12 @@
 
     <div id="admin-app" hidden>
       <nav class="admin-tabs" role="tablist">
-        <button type="button" role="tab" data-tab="overview" aria-selected="true">Overview</button>
-        <button type="button" role="tab" data-tab="games">Games</button>
-        <button type="button" role="tab" data-tab="ratings">Ratings</button>
-        <button type="button" role="tab" data-tab="users">Users</button>
-        <button type="button" role="tab" data-tab="settings">Settings</button>
-        <button type="button" role="tab" data-tab="log">Log</button>
+        <button type="button" role="tab" data-tab="overview" aria-selected="true"><i data-icon="layout-dashboard"></i><span class="lbl">Overview</span></button>
+        <button type="button" role="tab" data-tab="games"><i data-icon="swords"></i><span class="lbl">Games</span></button>
+        <button type="button" role="tab" data-tab="ratings"><i data-icon="trophy"></i><span class="lbl">Ratings</span></button>
+        <button type="button" role="tab" data-tab="users"><i data-icon="users"></i><span class="lbl">Users</span></button>
+        <button type="button" role="tab" data-tab="settings"><i data-icon="settings"></i><span class="lbl">Settings</span></button>
+        <button type="button" role="tab" data-tab="log"><i data-icon="scroll-text"></i><span class="lbl">Log</span></button>
       </nav>
 
       <section class="admin-pane" data-pane="overview">
