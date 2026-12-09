@@ -255,6 +255,7 @@ label.inline select { width: auto; }
 
 /* New-game dialog tabs */
 .ng-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+#menu-tabs { grid-template-columns: repeat(4, 1fr); }
 .ng-tabs button { border-color: transparent; background: none; color: var(--muted); }
 .ng-tabs button[aria-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--btn)); color: var(--text); }
 
@@ -749,3 +750,5 @@ body.menu-open { overflow: hidden; }
 @media (max-width: 520px) {
   .menu-actions button:not(.primary) { flex-direction: column; gap: 4px; font-size: 13px; }
 }
+.badge.bot-badge { background: var(--btn); color: var(--muted); border: 1px solid var(--border); font-weight: 600; }
+.net-offer > button:disabled { opacity: .6; }

@@ -3,6 +3,7 @@
 // list_games, list_library_games, recover_token (analyze_position needs the server's engine: POST /mcp only). Calls the REST API at BOT_API_URL (default http://localhost:3000); the saved-games library is
 // api/games.php on the same site, read with a web-app API key (tool argument, or LIBRARY_KEY as the default). No npm deps.
 //   {"command": "node", "args": ["bot/mcp.mjs"], "env": {"BOT_API_URL": "https://chess.example.com", "LIBRARY_KEY": "ck_…"}}
+// BOT_KEY: API key of a bot account (marked as a bot in the web app): the agent plays its sides as that bot, in ranked games too.
 import { createInterface } from 'node:readline';
 import { mcpServer, libraryFetch } from './mcp-core.mjs';
 
@@ -11,6 +12,7 @@ if (!BASE.pathname.endsWith('/')) BASE.pathname += '/'; // site root; the API is
 
 // LIBRARY_KEY also names the account that creates games here, so recover_token can give new tokens for them.
 const KEY = process.env.LIBRARY_KEY || '';
+const BOT_KEY = process.env.BOT_KEY || '';
 
 async function api(path, { method = 'GET', body, token, key, text = false } = {}) {
   let r;
@@ -39,21 +41,25 @@ const note = (s) => {
   if (s?.game_id) used.add(s.game_id);
   return s;
 };
-const post = (id, path, body) => api(`/${enc(id)}/${path}`, { method: 'POST', body }).then(note);
+const post = (id, path, body) => api(`/${enc(id)}/${path}`, { method: 'POST', body, key: BOT_KEY }).then(note);
 const backend = {
-  create: (opts) => api('', { method: 'POST', body: { ...opts, agent: true }, key: KEY }).then(note),
+  // With BOT_KEY the agent's side ("me", when it plays one side) is tied to the bot account at creation, later ones on first use.
+  create: ({ agent_sides: sides = [], ...opts }) => api('', {
+    method: 'POST', body: { ...opts, agent: true, ...(BOT_KEY && sides.length === 1 ? { me: sides[0] } : {}) }, key: BOT_KEY || KEY,
+  }).then(note),
   recover: (id, side) => {
     if (!KEY) throw { status: 401, code: 'no_account', message: 'recover_token needs LIBRARY_KEY (the web-app API key of the account that created the game)' };
     return api(`/${enc(id)}/recover`, { method: 'POST', body: { side }, key: KEY }).then(note);
   },
-  get: (id, token) => api(`/${enc(id)}`, { token }).then((s) => (token ? note(s) : s)),
-  wait: (id, since, token) => api(`/${enc(id)}/wait?since=${since}`, { token }).then((s) => (token ? note(s) : s)),
+  get: (id, token) => api(`/${enc(id)}`, { token, key: token ? BOT_KEY : '' }).then((s) => (token ? note(s) : s)),
+  wait: (id, since, token) => api(`/${enc(id)}/wait?since=${since}`, { token, key: token ? BOT_KEY : '' }).then((s) => (token ? note(s) : s)),
   move: (id, token, move) => post(id, 'move', { token, move }),
   resign: (id, token) => post(id, 'resign', { token }),
   abort: (id, token) => post(id, 'abort', { token }),
   draw: (id, token, action) => post(id, 'draw', { token, action }),
   takeback: (id, token, action) => post(id, 'takeback', { token, action }),
   rules: (id, token, analysis) => post(id, 'rules', { token, analysis }),
+  casual: (id, token, action) => post(id, 'casual', { token, action }),
   pgn: (id, token) => api(`/${enc(id)}/pgn`, { token, text: true }),
   lookup: async (token) => note(await api('/by-token', { token })).game_id,
   list: async ({ status = 'ongoing', player = '', limit = 50 } = {}) => {

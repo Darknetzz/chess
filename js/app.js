@@ -171,7 +171,7 @@ function players() {
     const p = (c) => {
       const s = remote.server?.players?.[c === 'w' ? 'white' : 'black'] || {};
       const engine = !!s.engine || !!s.browser_engine || netEngineSide() === c;
-      return { name: s.name || COLOR_NAME[c], user: s.user || null, kind: engine ? 'engine' : s.user ? null : kindOfName(s.name) };
+      return { name: s.name || COLOR_NAME[c], user: s.user || null, bot: !!s.bot, kind: engine ? 'engine' : s.user ? null : kindOfName(s.name) };
     };
     return { w: p('w'), b: p('b') };
   }
@@ -1216,13 +1216,15 @@ function syncNewGameForm() {
   $('#newgame-form .ng-move').prop('hidden', !online || tc !== 'move');
   $('#newgame-form .ng-clock-note').prop('hidden', !online || tc === 'move');
   // Ranked or casual: some games can only be casual (the server enforces the first two too).
-  const why = ngEngine.value !== 'off' ? 'Stockfish help is allowed'
-    : ngTab === 'import' ? 'it starts from an imported position'
-      : opp === 'bot' ? 'games against bots are never rated' : '';
+  const why = !api.user ? 'log in to play ranked games'
+    : ngEngine.value !== 'off' ? 'Stockfish help is allowed'
+      : ngTab === 'import' ? 'it starts from an imported position' : '';
   $('#ng-rated').prop('disabled', !!why).val(why || !ngRated ? 'casual' : 'ranked');
   $('#ng-rated-note').text(why ? `Casual only: ${why}.`
-    : ngRated ? 'Ranked games count toward your rating when you and your opponent are logged in (or against Stockfish).'
-      : 'Casual games are recorded and shown in your profile, but leave your rating alone.');
+    : !ngRated ? 'Casual games are recorded and shown in your profile, but leave your rating alone.'
+      : opp === 'bot' ? 'Ranked: the bot must play as a bot account (its API key as BOT_KEY / X-Api-Key). Bot games count on the Bots ladder.'
+        : opp === 'human' ? 'Ranked: your opponent must log in (or create an account) to play. They can ask you to make it casual instead.'
+          : 'Ranked: counts toward your rating.');
 }
 /** The dialog's own ranked/casual choice, kept while a forced "casual" is shown. */
 let ngRated = true;
@@ -1433,7 +1435,12 @@ $('#draw-btn').on('click', async () => {
 $('#takeback-btn').on('click', () => remote?.side && remoteAction(() => botApi.takeback(remote.id, remote.token, 'request'), 'Takeback'));
 $('#net-offers').on('click', 'button[data-offer]', function () {
   const { offer, act } = this.dataset;
-  remoteAction(() => botApi[offer](remote.id, remote.token, act), offer === 'draw' ? 'Draw' : 'Takeback');
+  remoteAction(() => botApi[offer](remote.id, remote.token, act), { draw: 'Draw', takeback: 'Takeback', casual: 'Casual game' }[offer]);
+});
+$('#net-offers').on('click', 'button[data-gate]', function () {
+  const act = this.dataset.gate;
+  if (act === 'login') return account.openLogin();
+  remoteAction(() => botApi.casual(remote.id, remote.token, act), act === 'switch' ? 'Make casual' : 'Casual request');
 });
 $('#flip').on('click', flip);
 $('#coords').on('click', cycleCoords);
@@ -1595,7 +1602,7 @@ function renderNet() {
     const engineHere = netEngineSide() === c;
     const live = s?.status === 'ongoing';
     const on = live && (you || engineHere || !!p.connected);
-    const tags = [COLOR_NAME[c], you && 'you', (p.engine || engineHere) && 'engine', live && !on && 'not connected'].filter(Boolean).join(' · ');
+    const tags = [COLOR_NAME[c], you && 'you', (p.engine || engineHere) && 'engine', p.bot && 'bot account', live && !on && 'not connected'].filter(Boolean).join(' · ');
     const cls = s?.status === 'ongoing' && s.turn === side ? 'to-move' : '';
     return `<li class="${cls}"><span class="dot${on ? ' on' : ''}" title="${on ? 'Connected' : 'Not connected'}"></span>`
       + `${avatarHtml(who[c], 'sm')}<span class="name"${who[c].user ? ` data-user="${esc(who[c].user)}"` : ''}>${esc(who[c].name)}</span><span class="tag">${tags}</span>`
@@ -1660,8 +1667,39 @@ function renderNetActions() {
     else rows.push(`<div class="net-offer"><span>${by === 'white' ? 'White' : 'Black'} ${kind === 'draw' ? 'offers a draw' : gift ? 'offers to take back your last move' : 'asks for a takeback'}</span>`
       + `<button type="button" data-offer="${kind}" data-act="accept">Accept</button><button type="button" data-offer="${kind}" data-act="decline">Decline</button></div>`);
   }
-  $('#net-offers').html(rows.join('')).prop('hidden', !rows.length);
+  rows.push(...rankedRows(s, me, playing));
+  setHtml('#net-offers', rows.join('')); // unchanged rows stay put, so a click isn't lost to a re-render
+  $('#net-offers').prop('hidden', !rows.length);
   syncOfferModal(offers, me);
+}
+
+/**
+ * Ranked games need an account on every side but Stockfish's. Before the first move: a guest is asked to log in or to ask
+ * the host for a casual game; the host answers such a request, or makes the game casual itself.
+ */
+function rankedRows(s, me, playing) {
+  if (!playing || s.rated === false || playedPly(s) > 0) return [];
+  const rows = [];
+  const mine = s.players?.[me] || {};
+  const them = me === 'white' ? 'black' : 'white';
+  const asked = s.offers?.casual;
+  // My request went away while the game stayed ranked: the host declined it.
+  if (remote.lastAsked === me && asked !== me) remote.casualDeclined = true;
+  remote.lastAsked = asked;
+  if (s.login_required && !mine.user && !netEngineSide()) {
+    const declined = remote.casualDeclined;
+    rows.push(`<div class="net-offer"><span>This is a ranked game: log in or create an account to play it${declined ? '. Your opponent wants it ranked.' : ', or ask your opponent to make it casual.'}</span>`
+      + `<button type="button" data-gate="login">Log in</button>`
+      + (declined ? '' : `<button type="button" data-gate="request"${asked === me ? ' disabled' : ''}>${asked === me ? 'Asked for casual…' : 'Ask for casual'}</button>`)
+      + '</div>');
+  }
+  if (asked === them && mine.user) {
+    rows.push(`<div class="net-offer"><span>${COLOR_NAME[them[0]]} has no account and asks to play casual (not rated)</span>`
+      + '<button type="button" data-offer="casual" data-act="accept">Make casual</button><button type="button" data-offer="casual" data-act="decline">Keep ranked</button></div>');
+  } else if (s.host === me && s.login_required && !s.players?.[them]?.user && !s.players?.[them]?.engine) {
+    rows.push(`<div class="net-offer mine"><span>Ranked: ${COLOR_NAME[them[0]]} must log in to play.</span><button type="button" data-gate="switch">Make casual</button></div>`);
+  }
+  return rows;
 }
 
 /** Incoming draw / takeback offers pop up and must be answered (Esc doesn't dismiss); closes if the offer goes away. */

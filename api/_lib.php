@@ -57,7 +57,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const USERNAME_RE = '/^[A-Za-z0-9_-]{3,24}$/';
 
 function migrate(PDO $pdo): void
@@ -146,6 +146,11 @@ function migrate(PDO $pdo): void
         );
         CREATE INDEX IF NOT EXISTS audit_log_ts ON audit_log(ts);
         PRAGMA user_version = 6;
+        SQL);
+    // Bot accounts: played by a program through the account's API key. Rated on their own ladder (bot service), shown with a Bot badge.
+    if ($version < 7) $pdo->exec(<<<SQL
+        ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0;
+        PRAGMA user_version = 7;
         SQL);
     $pdo->exec('COMMIT');
 }

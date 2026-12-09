@@ -211,6 +211,20 @@ if (db.prepare('PRAGMA user_version').get().user_version < 14) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 15) {
+  // white_bot / black_bot: 1 = that side's account is a bot account (bound with its API key): rated on the bots ladder.
+  // login_required: 1 = ranked game where a side must be an account (or Stockfish) to move; older games stay as they were.
+  // casual_offer: side that asked to make the ranked game casual (before the first move), or NULL.
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN white_bot INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE games ADD COLUMN black_bot INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE games ADD COLUMN login_required INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE games ADD COLUMN casual_offer TEXT;
+    PRAGMA user_version = 15;
+    COMMIT;
+  `);
+}
 // ---------- settings ----------
 // Every runtime setting comes from its env var, unless the admin page stored an override in the settings table.
 // Secrets (MCP_TOKEN, MCP_LIBRARY_KEY) are never sent back; an empty override turns them off.
@@ -330,12 +344,12 @@ function applySettings() {
 const q = {
   insert: db.prepare(`INSERT INTO games (id, created_at, white_hash, black_hash, move_time_ms, deadline_at, white_name, black_name, engine_side, engine_level,
     clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side, rated,
-    moves, start_ply, creator)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    moves, start_ply, creator, white_bot, black_bot, login_required)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   get: db.prepare('SELECT * FROM games WHERE id = ?'),
   ongoing: db.prepare(`SELECT * FROM games WHERE status = 'ongoing'`),
   save: db.prepare(`UPDATE games SET moves = ?, status = ?, result = ?, reason = ?, last_move_at = ?, deadline_at = ?, white_ms = ?, black_ms = ?, joined_at = ?,
-    draw_offer = ?, takeback_offer = ?, takeback_kind = ? WHERE id = ?`),
+    draw_offer = ?, takeback_offer = ?, takeback_kind = ?, casual_offer = ?, rated = ? WHERE id = ?`),
   byHash: db.prepare('SELECT id FROM games WHERE white_hash = ? OR black_hash = ? LIMIT 1'),
   setAnalysis: db.prepare('UPDATE games SET analysis = ?, rated = ? WHERE id = ?'),
   markMcp: db.prepare('UPDATE games SET mcp = 1 WHERE id = ? AND mcp = 0'),
@@ -345,15 +359,15 @@ const q = {
     ORDER BY created_at DESC LIMIT :limit`),
   restart: db.prepare('UPDATE games SET deadline_at = ?, last_move_at = ?, joined_at = ? WHERE id = ?'),
   name: { w: db.prepare('UPDATE games SET white_name = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_name = ? WHERE id = ?') },
-  user: { w: db.prepare('UPDATE games SET white_user = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_user = ? WHERE id = ?') },
+  user: { w: db.prepare('UPDATE games SET white_user = ?, white_bot = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_user = ?, black_bot = ? WHERE id = ?') },
   token: { w: db.prepare('UPDATE games SET white_hash = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_hash = ? WHERE id = ?') },
   // Finished games of an account, newest first (profile stats). Aborted games and games against oneself don't count.
   byUser: db.prepare(`SELECT id, created_at, last_move_at, status, reason, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated,
-    analysis, eval_bar, start_fen, voided
+    analysis, eval_bar, start_fen, voided, white_bot, black_bot
     FROM games WHERE (white_user = :user OR black_user = :user) AND status NOT IN ('ongoing', 'aborted')
     AND voided = 0 AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user) ORDER BY created_at DESC`),
   // Rated games (leaderboard), oldest first: ranked, decisive or drawn, an account on at least one side, not against oneself, no Stockfish help.
-  rated: db.prepare(`SELECT id, result, white_name, black_name, white_user, black_user, engine_side, engine_level, client_engine_side
+  rated: db.prepare(`SELECT id, result, white_name, black_name, white_user, black_user, engine_side, engine_level, client_engine_side, white_bot, black_bot
     FROM games WHERE status NOT IN ('ongoing', 'aborted') AND result IN ('1-0', '0-1', '1/2-1/2')
     AND (white_user IS NOT NULL OR black_user IS NOT NULL) AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user)
     AND rated = 1 AND analysis = 0 AND eval_bar = 0 AND voided = 0 ORDER BY COALESCE(last_move_at, created_at), created_at`),
@@ -387,6 +401,7 @@ function load(id) {
     gen: 0, // bumped on every move and takeback; async engine work checks it to drop stale results
     epoch: { w: 0, b: 0 }, // bumped when a side gets a new token: long-polls of the old token no longer count as connected
     asked: { draw: { w: -1, b: -1 }, takeback: { w: -1, b: -1 } }, // g.gen of each side's last offer: one per position
+    casualDeclined: { w: false, b: false }, // a side whose casual request was declined may not ask again
   };
   if (row.status === 'ongoing') {
     live.set(id, g);
@@ -490,13 +505,13 @@ function engineAnswer(g) {
 
 function persist(g) {
   const r = g.row;
-  q.save.run(r.moves, r.status, r.result, r.reason, r.last_move_at, r.deadline_at, r.white_ms, r.black_ms, r.joined_at, r.draw_offer, r.takeback_offer, r.takeback_offer ? r.takeback_kind : null, r.id);
+  q.save.run(r.moves, r.status, r.result, r.reason, r.last_move_at, r.deadline_at, r.white_ms, r.black_ms, r.joined_at, r.draw_offer, r.takeback_offer, r.takeback_offer ? r.takeback_kind : null, r.casual_offer, r.rated, r.id);
 }
 
 function finish(g, status, result, reason) {
   const turn = g.chess.turn();
   if (clockRunning(g)) g.row[`${SIDE[turn]}_ms`] = timeLeft(g, turn); // freeze the running clock
-  Object.assign(g.row, { status, result, reason, deadline_at: null, draw_offer: null, takeback_offer: null });
+  Object.assign(g.row, { status, result, reason, deadline_at: null, draw_offer: null, takeback_offer: null, casual_offer: null });
   clearTimeout(g.timer);
   live.delete(g.row.id);
   ratingsCache = null; // the ladders change with it
@@ -606,6 +621,7 @@ function state(g) {
         {
           name: r[`${SIDE[c]}_name`] || null,
           user: r[`${SIDE[c]}_user`] || null, // web-app account playing this side
+          bot: r[`${SIDE[c]}_bot`] === 1, // that account is a bot account
           engine: r.engine_side === c ? { level: r.engine_level } : null,
           browser_engine: r.client_engine_side === c,
           connected: connected(g, c),
@@ -617,7 +633,7 @@ function state(g) {
     clock: isClock(r) ? { initial_ms: r.clock_ms, increment_ms: r.increment_ms } : null,
     clocks: isClock(r) ? { white: timeLeft(g, 'w'), black: timeLeft(g, 'b') } : null,
     // takeback_kind: 'request' = the side in "takeback" asks to undo its own move; 'offer' = it lets the opponent undo theirs.
-    offers: { draw: SIDE[r.draw_offer] ?? null, takeback: SIDE[r.takeback_offer] ?? null, takeback_kind: r.takeback_offer ? (r.takeback_kind || 'request') : null },
+    offers: { draw: SIDE[r.draw_offer] ?? null, takeback: SIDE[r.takeback_offer] ?? null, takeback_kind: r.takeback_offer ? (r.takeback_kind || 'request') : null, casual: SIDE[r.casual_offer] ?? null },
     auto_takeback: AUTO_TB[r.auto_takeback] ?? null,
     premoves: r.premoves !== 0,
     eval_bar: r.eval_bar === 1,
@@ -625,6 +641,8 @@ function state(g) {
     voided: r.voided === 1, // set aside by an admin: no rating, stats or recent results
     rated: r.rated === 1, // ranked: counts toward Elo (when both sides are accounts, or an account vs Stockfish)
     unrated: unrated(r), // why it doesn't (or, while on, wouldn't yet) count: see unrated(); null = counts
+    login_required: needsLogin(r), // ranked: a side that is neither an account nor Stockfish can't move (see gate())
+    host: SIDE[hostSide(r)] ?? null, // side of the account that created the game: it may make the game casual (casual())
     rules_changeable: r.agent === 1,
     agent: r.agent === 1, // created by an MCP agent: a finished game (not on time/abort) can be reopened by a takeback request
     server_now: Date.now(),
@@ -869,11 +887,15 @@ const caller = (req) => (req.headers['x-api-key'] ? keyUser(String(req.headers['
 const ADMINS = new Set((process.env.ADMIN_USERS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
 // Admins added on the admin page live in the web app, which says so in auth.php?a=me ("admin"); remembered per account.
 const webAdmins = new Map(); // lower-case username -> admin flag from the last lookup
+// Bot accounts (marked in the web app: a program plays them with the API key); the web app says so in auth.php?a=me ("bot").
+const webBots = new Map(); // lower-case username -> bot flag from the last lookup
 function noteAdmin(u) {
   webAdmins.set(u.username.toLowerCase(), u.admin === true);
+  webBots.set(u.username.toLowerCase(), u.bot === true);
   return u.username;
 }
 const isAdmin = (user) => !!user && (ADMINS.has(user.toLowerCase()) || webAdmins.get(user.toLowerCase()) === true);
+const isBot = (user) => !!user && webBots.get(user.toLowerCase()) === true;
 const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 /**
@@ -922,35 +944,107 @@ function reissue(g, user, sideName) {
   return { ...state(g), you: SIDE[side], token };
 }
 
-/** Bind the logged-in account to the token's side (once, while the game is on). Guests and engine sides are left alone. */
+/** Tie an account to a side (once, while the game is on; never an engine side). Returns whether it changed anything. */
+function bind(g, side, user) {
+  const r = g.row;
+  const col = `${SIDE[side]}_user`;
+  if (!user || r[col] || r.status !== 'ongoing' || r.engine_side === side || r.client_engine_side === side) return false;
+  r[col] = user;
+  r[`${SIDE[side]}_bot`] = isBot(user) ? 1 : 0;
+  q.user[side].run(user, r[`${SIDE[side]}_bot`], r.id);
+  if (!r[`${SIDE[side]}_name`]) {
+    r[`${SIDE[side]}_name`] = user; // no name chosen yet: play under the account's
+    q.name[side].run(user, r.id);
+  }
+  // Both players are accounts now: a pending request to make the game casual is moot.
+  if (r.casual_offer && r.white_user && r.black_user) r.casual_offer = null;
+  persist(g);
+  wake(g);
+  return true;
+}
+
+const notBot = (user) => err(403, 'not_a_bot', `${user} is not a bot account: API keys only tie bot accounts to a side. Mark the account as a bot (Settings → Bot account) or log in in the browser`);
+
+/**
+ * Account a request may tie to a side: the session cookie's (any account), or with "X-Api-Key" a bot account's
+ * (a human account's key is refused: it plays in the browser). null for guests.
+ */
+async function binder(req) {
+  if (!req.headers['x-api-key']) return whoami(req);
+  const user = await keyUser(String(req.headers['x-api-key']).trim());
+  if (user && !isBot(user)) throw notBot(user);
+  return user;
+}
+
+/** Bind the logged-in account (or bot account, by API key) to the token's side. Guests and engine sides are left alone. */
 function claim(g, body, user) {
   const side = authSide(g, body.token);
   touch(g, side);
-  const r = g.row;
-  const col = `${SIDE[side]}_user`;
-  if (user && !r[col] && r.status === 'ongoing' && r.engine_side !== side && r.client_engine_side !== side) {
-    r[col] = user;
-    q.user[side].run(user, r.id);
-    if (!r[`${SIDE[side]}_name`]) {
-      r[`${SIDE[side]}_name`] = user; // no name chosen yet: play under the account's
-      q.name[side].run(user, r.id);
-    }
-    wake(g);
-  }
+  bind(g, side, user);
   return state(g);
+}
+
+/** Side bound to the account that created the game (the host), or null. */
+const hostSide = (r) => (r.creator ? ['w', 'b'].find((c) => same(r[`${SIDE[c]}_user`], r.creator)) ?? null : null);
+
+/** Ranked game that needs every playing side to be an account (or Stockfish): see gate(). */
+const needsLogin = (r) => r.login_required === 1 && r.rated === 1 && r.analysis !== 1 && r.eval_bar !== 1 && r.start_fen == null;
+
+/** In a ranked game, a side that is neither an account nor Stockfish may not move: it logs in, or asks for a casual game. */
+function gate(g, side) {
+  const r = g.row;
+  if (!needsLogin(r) || r[`${SIDE[side]}_user`] || r.engine_side === side || r.client_engine_side === side) return;
+  throw err(403, 'account_required', 'This is a ranked game: only accounts can play it. Log in (a program: send a bot account’s API key as X-Api-Key), '
+    + 'or ask for a casual game (casual, action "request") before the first move');
+}
+
+/**
+ * Make a ranked game casual, before the first move: request (any side; a side whose request was declined can't ask
+ * again), accept / decline (the other side, an account), switch (the host, at once).
+ */
+function casual(g, body) {
+  const side = actor(g, body);
+  const r = g.row;
+  const act = body.action;
+  if (!['request', 'accept', 'decline', 'switch'].includes(act)) throw err(400, 'invalid_action', '"action" must be one of: request, accept, decline, switch');
+  if (r.rated !== 1) throw err(409, 'already_casual', 'This game is already casual');
+  if (played(g) > 0) throw err(409, 'already_started', 'A game can only be made casual before the first move');
+  const other = side === 'w' ? 'b' : 'w';
+  const toCasual = () => {
+    r.rated = 0;
+    r.casual_offer = null;
+  };
+  if (act === 'switch') {
+    if (hostSide(r) !== side) throw err(403, 'not_host', 'Only the player who created the game can make it casual directly; ask with "request"');
+    toCasual();
+  } else if (act === 'request') {
+    if (r.casual_offer === side) throw err(409, 'already_offered', 'You already asked for a casual game');
+    if (g.casualDeclined[side]) throw err(409, 'declined', 'Your opponent wants a ranked game: log in to play it');
+    if (r.casual_offer === other) toCasual(); // both asked
+    else r.casual_offer = side;
+  } else {
+    if (r.casual_offer !== other) throw err(409, 'no_offer', 'Your opponent has not asked for a casual game');
+    if (!r[`${SIDE[side]}_user`]) throw err(403, 'account_required', 'Log in to answer');
+    if (act === 'accept') toCasual();
+    else {
+      r.casual_offer = null;
+      g.casualDeclined[other] = true;
+    }
+  }
+  return commit(g);
 }
 
 /** Public profile stats of an account: W/D/L by opponent kind and by colour, and its latest games. */
 function stats(user) {
   if (typeof user !== 'string' || !USER_RE.test(user)) throw err(400, 'invalid_user', '"user" must be an account username');
   const blank = () => ({ games: 0, wins: 0, draws: 0, losses: 0 });
-  const out = { user, total: blank(), ranked: blank(), casual: blank(), players: blank(), stockfish: blank(), others: blank(), white: blank(), black: blank(), recent: [] };
+  const out = { user, total: blank(), ranked: blank(), casual: blank(), players: blank(), bots: blank(), stockfish: blank(), others: blank(), white: blank(), black: blank(), recent: [] };
   const lower = user.toLowerCase();
   for (const r of q.byUser.all({ user })) {
     const me = (r.white_user || '').toLowerCase() === lower ? 'w' : 'b';
     const opp = me === 'w' ? 'b' : 'w';
     const oppUser = r[`${SIDE[opp]}_user`];
-    const kind = r.engine_side === opp || r.client_engine_side === opp ? 'stockfish' : oppUser ? 'players' : 'others';
+    const kind = r.engine_side === opp || r.client_engine_side === opp ? 'stockfish' : r[`${SIDE[opp]}_bot`] === 1 ? 'bots' : oppUser ? 'players' : 'others';
     const res = r.result === '1/2-1/2' ? 'draws' : (r.result === '1-0') === (me === 'w') ? 'wins' : 'losses';
     // Ranked = counted on a ladder (see ratings()): a ranked game against Stockfish or another account.
     const why = unrated(r);
@@ -962,7 +1056,7 @@ function stats(user) {
     if (out.recent.length < 10) {
       out.recent.push({
         game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, reason: r.reason, result: r.result, kind, rated: ranked, unrated: why,
-        opponent: { name: r[`${SIDE[opp]}_name`] || null, user: oppUser || null },
+        opponent: { name: r[`${SIDE[opp]}_name`] || null, user: oppUser || null, bot: r[`${SIDE[opp]}_bot`] === 1 },
       });
     }
   }
@@ -971,20 +1065,22 @@ function stats(user) {
     const e = r[k].find((x) => x.user.toLowerCase() === lower);
     return [k, e ? { rating: e.rating, peak: e.peak, rank: e.rank, of: r[k].length, games: e.games } : null];
   }));
+  out.bot = isBot(user) || r.bots.some((x) => x.bot && x.user.toLowerCase() === lower);
   return out;
 }
 
 // ---------- ratings & menu lists ----------
-// Elo per account, recomputed from the game history (cached briefly). Three ladders:
-//   players   = games between two accounts (both ratings move);
-//   stockfish = games against Stockfish, which has a fixed rating per level;
-//   overall   = both of those together.
-// Games against guests and bots are not rated (anyone can play themselves in a second browser), nor are casual games
-// (chosen at creation, or forced by Stockfish help or a custom start position).
+// Elo per account, recomputed from the game history (cached briefly). Four ladders:
+//   players   = games between two (human) accounts (both ratings move);
+//   stockfish = games of a human account against Stockfish, which has a fixed rating per level;
+//   overall   = both of those together;
+//   bots      = every game with a bot account on a side (bot vs human, bot vs bot, bot vs Stockfish), kept apart from the rest.
+// Games against guests and unregistered bots are not rated (anyone can play themselves in a second browser), nor are
+// casual games (chosen at creation, or forced by Stockfish help or a custom start position).
 const ELO_START = 1200;
 const ELO_K = 32;
 const RATINGS_TTL_MS = 15_000;
-const LADDERS = ['overall', 'players', 'stockfish'];
+const LADDERS = ['overall', 'players', 'stockfish', 'bots'];
 /** Fixed rating of Stockfish at a skill level (0-20): a rough guide, 1000 at level 0 to 3000 at level 20. */
 const stockfishElo = (level) => 1000 + 100 * Math.min(20, Math.max(0, level));
 let ratingsCache = null;
@@ -995,7 +1091,7 @@ function ratings() {
   const entry = (ladder, user) => {
     const key = user.toLowerCase();
     let e = ladders[ladder].get(key);
-    if (!e) ladders[ladder].set(key, (e = { user, rating: ELO_START, peak: ELO_START, games: 0, wins: 0, draws: 0, losses: 0 }));
+    if (!e) ladders[ladder].set(key, (e = { user, bot: false, rating: ELO_START, peak: ELO_START, games: 0, wins: 0, draws: 0, losses: 0 }));
     e.user = user; // latest spelling
     return e;
   };
@@ -1010,6 +1106,13 @@ function ratings() {
   for (const g of q.rated.all()) {
     const engineSide = g.engine_side || g.client_engine_side;
     const users = { w: g.white_user, b: g.black_user };
+    const bot = g.white_bot === 1 || g.black_bot === 1;
+    // The admin page shows the change on the game's first ladder: overall, or bots.
+    const named = (ladder, user, c) => {
+      const e = entry(ladder, user);
+      if (g[`${SIDE[c]}_bot`] === 1) e.bot = true;
+      return e;
+    };
     if (engineSide) {
       const c = engineSide === 'w' ? 'b' : 'w';
       if (!users[c]) continue;
@@ -1017,23 +1120,25 @@ function ratings() {
       const level = g.engine_side ? g.engine_level : Number(/level (\d+)/.exec(g[`${SIDE[engineSide]}_name`] || '')?.[1] ?? 5);
       const sf = stockfishElo(level);
       const s = score(g.result, c);
-      for (const ladder of ['overall', 'stockfish']) {
-        const e = entry(ladder, users[c]);
+      const list = bot ? ['bots'] : ['overall', 'stockfish'];
+      for (const ladder of list) {
+        const e = named(ladder, users[c], c);
         const d = ELO_K * (s - expect(e.rating, sf));
         e.rating += d;
         tally(e, s);
-        if (ladder === 'overall') deltas.set(g.id, { [c]: d });
+        if (ladder === list[0]) deltas.set(g.id, { [c]: d });
       }
     } else if (users.w && users.b) {
       const s = score(g.result, 'w');
-      for (const ladder of ['overall', 'players']) {
-        const w = entry(ladder, users.w);
-        const b = entry(ladder, users.b);
+      const list = bot ? ['bots'] : ['overall', 'players'];
+      for (const ladder of list) {
+        const w = named(ladder, users.w, 'w');
+        const b = named(ladder, users.b, 'b');
         const ew = expect(w.rating, b.rating);
         const dw = ELO_K * (s - ew);
         w.rating += dw;
         b.rating -= dw;
-        if (ladder === 'overall') deltas.set(g.id, { w: dw, b: -dw });
+        if (ladder === list[0]) deltas.set(g.id, { w: dw, b: -dw });
         tally(w, s);
         tally(b, 1 - s);
       }
@@ -1089,6 +1194,7 @@ function brief(row, chess = null) {
     players: Object.fromEntries(['w', 'b'].map((c) => [SIDE[c], {
       name: row[`${SIDE[c]}_name`] || null,
       user: row[`${SIDE[c]}_user`] || null,
+      bot: row[`${SIDE[c]}_bot`] === 1,
       engine: row.engine_side === c || row.client_engine_side === c,
     }])),
     clock: isClock(row) ? { initial_ms: row.clock_ms, increment_ms: row.increment_ms } : null,
@@ -1136,7 +1242,11 @@ function mine(body) {
   return { games };
 }
 
-function create(body, req, user = null, creator = null) {
+/**
+ * New game. user: account tied at once to the sides in bindSides (default: body.me), so it plays them under its name and
+ * rating; creator: account that created it (the host: may recover tokens and make the game casual).
+ */
+function create(body, req, user = null, creator = null, bindSides = null) {
   let clock = null;
   if (body.clock != null) {
     const c = body.clock;
@@ -1181,12 +1291,17 @@ function create(body, req, user = null, creator = null) {
   if (body.client_engine_side != null && (!SIDE_CODE[body.client_engine_side] || body.client_engine_side === body.me || SIDE_CODE[body.client_engine_side] === engine?.side)) {
     throw err(400, 'invalid_client_engine_side', '"client_engine_side" must be the "white" or "black" side nobody else plays');
   }
-  const mine = SIDE_CODE[body.me];
+  const own = (bindSides ?? (body.me ? [body.me] : [])).map((c) => SIDE_CODE[c]).filter((c) => c && c !== engine?.side && c !== SIDE_CODE[body.client_engine_side]);
   const users = { w: null, b: null };
-  if (user && mine && mine !== engine?.side) users[mine] = user;
+  if (user) for (const c of own) users[c] = user;
   const start = startPosition(body);
-  // Ranked unless asked otherwise; Stockfish help or a custom start position always makes it casual.
-  const rated = body.rated !== false && body.eval_bar !== true && body.analysis !== true && start.fen == null && !start.moves.length;
+  // Ranked when asked, or by default when the creator plays as an account; Stockfish help or a custom start always make it casual.
+  // A ranked game needs accounts on every side but Stockfish's (gate()): the creator's own sides must be accounts from the start.
+  if (body.rated === true && own.length && !user) {
+    throw err(400, 'account_required', 'A ranked game needs an account: log in (a program: send a bot account’s API key as X-Api-Key), or create a casual game');
+  }
+  const rated = (body.rated ?? (own.length > 0 && !!user)) && body.eval_bar !== true && body.analysis !== true && start.fen == null && !start.moves.length;
+  const bots = { w: users.w && isBot(users.w) ? 1 : 0, b: users.b && isBot(users.b) ? 1 : 0 };
   rateLimit(clientIp(req));
   const tokens = { white: randomBytes(32).toString('base64url'), black: randomBytes(32).toString('base64url') };
   const now = Date.now();
@@ -1195,7 +1310,7 @@ function create(body, req, user = null, creator = null) {
   q.insert.run(id, now, hash(tokens.white), hash(tokens.black), ms, now + JOIN_MS, names.white, names.black, engine?.side ?? null, engine?.level ?? null,
     clock?.initial ?? null, clock?.inc ?? null, clock?.initial ?? null, clock?.initial ?? null, body.premoves === false ? 0 : 1, body.eval_bar === true ? 1 : 0, body.analysis === true ? 1 : 0, body.agent === true ? 1 : 0,
     start.fen, start.source, autoTb, users.w, users.b, SIDE_CODE[body.client_engine_side] ?? null, rated ? 1 : 0,
-    start.moves.join(' '), start.moves.length, creator);
+    start.moves.join(' '), start.moves.length, creator, bots.w, bots.b, rated ? 1 : 0);
   const g = load(id);
   const out = { ...state(g) };
   // The server plays the engine side, so its token is never handed out.
@@ -1208,6 +1323,7 @@ function move(g, body) {
   touch(g, side);
   needOngoing(g);
   if (side !== g.chess.turn()) throw err(409, 'not_your_turn', `Not your turn: ${SIDE[g.chess.turn()]} to move`);
+  gate(g, side);
   const uci = typeof body.move === 'string' ? body.move.trim().toLowerCase() : '';
   if (!UCI_RE.test(uci)) throw err(400, 'invalid_move_format', 'Body must include "move" in UCI form, e.g. "e2e4" or "e7e8q"');
   return applyMove(g, uci);
@@ -1236,6 +1352,7 @@ function applyMove(g, uci) {
   // Moving declines the opponent's draw offer; any takeback request is void. The mover's own draw offer stands.
   if (r.draw_offer && r.draw_offer !== mover) r.draw_offer = null;
   r.takeback_offer = null;
+  r.casual_offer = null; // the game has started: it stays as it is
   r.moves = r.moves ? `${r.moves} ${uci}` : uci;
   r.last_move_at = now;
   r.deadline_at = clockRunning(g) ? now + r[`${SIDE[g.chess.turn()]}_ms`] : firstMovePhase(g) ? firstDeadline(r, now) : now + r.move_time_ms;
@@ -1528,18 +1645,27 @@ function mcpBackend(req, signal) {
     account ??= key ? keyUser(key) : Promise.resolve(null);
     return account;
   };
-  const join = (id, token) => {
+  // The agent's own account when it sent a bot account's key (X-Api-Key, never the server default): it plays as that bot.
+  // A person's key (for recover_token or the library) ties no side here, and is no error either.
+  let botAccount;
+  const bot = () => {
+    if (!req.headers['x-api-key']) return Promise.resolve(null);
+    botAccount ??= keyUser(String(req.headers['x-api-key']).trim()).then((u) => (isBot(u) ? u : null));
+    return botAccount;
+  };
+  const join = async (id, token) => {
     const g = needGame(id);
     const side = token ? authSide(g, token) : null;
     if (side) {
       touch(g, side);
       markMcp(g);
+      if (g.row.status === 'ongoing' && !g.row[`${SIDE[side]}_user`]) bind(g, side, await bot());
     }
     return [g, side];
   };
   // Token-authenticated action: fn(g, body) returns the state; adds "you".
-  const act = (fn) => (id, token, extra = {}) => {
-    const [g, side] = join(id, token);
+  const act = (fn) => async (id, token, extra = {}) => {
+    const [g, side] = await join(id, token);
     return withYou(fn(g, { ...extra, token }), side);
   };
   return {
@@ -1549,7 +1675,9 @@ function mcpBackend(req, signal) {
         if (req.headers['x-api-key']) throw e;
         return null;
       });
-      const s = create({ ...opts, agent: true }, req, null, who);
+      // agent_sides: the sides the agent plays (mcp-core); tied to its bot account when it sent one's key.
+      const { agent_sides: sides = [], ...rest } = opts;
+      const s = create({ ...rest, agent: true }, req, await bot(), who, sides);
       markMcp(load(s.game_id));
       return s;
     },
@@ -1559,12 +1687,12 @@ function mcpBackend(req, signal) {
       markMcp(g);
       return s;
     },
-    get: (id, token) => {
-      const [g, side] = join(id, token);
+    get: async (id, token) => {
+      const [g, side] = await join(id, token);
       return withYou(state(g), side);
     },
     wait: async (id, since, token) => {
-      const [g, side] = join(id, token);
+      const [g, side] = await join(id, token);
       const s = await waitFor(g, since, side, signal, Math.min(cfg.wait_ms, MCP_WAIT_MAX_MS));
       if (!s) throw err(499, 'aborted', 'Request closed');
       return withYou(s, side);
@@ -1575,8 +1703,9 @@ function mcpBackend(req, signal) {
     draw: (id, token, action) => act(draw)(id, token, { action }),
     takeback: (id, token, action) => act(takeback)(id, token, { action }),
     rules: (id, token, analysis) => act(rules)(id, token, { analysis }),
-    pgn: (id, token) => {
-      const [g] = join(id, token);
+    casual: (id, token, action) => act(casual)(id, token, { action }),
+    pgn: async (id, token) => {
+      const [g] = await join(id, token);
       return pgn(g, siteLink(req, g.row.id));
     },
     lookup: (token) => findByToken(token),
@@ -1880,8 +2009,8 @@ async function handleAdmin(req, res, url) {
   return send(res, 200, adminRow(g.row, ratings().deltas));
 }
 
-const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|pgn|recover))?)?\/?$/;
-const POST_ACTIONS = { move, name: rename, resign, abort, draw, takeback, rules };
+const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|casual|pgn|recover))?)?\/?$/;
+const POST_ACTIONS = { move, name: rename, resign, abort, draw, takeback, rules, casual };
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
@@ -1915,7 +2044,10 @@ async function handle(req, res) {
   if (!id) {
     const body = await readJson(req);
     const who = await caller(req);
-    return send(res, 201, create(body, req, body.me ? who : null, who));
+    // The creator's own side ("me") is tied to the session's account, or to a bot account by API key.
+    const player = who && req.headers['x-api-key'] && !isBot(who) ? null : who;
+    if (body.me && who && !player && body.rated === true) throw notBot(who);
+    return send(res, 201, create(body, req, player, who));
   }
   // Optional "Authorization: Bearer <token>" adds "you": the side that token plays.
   const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '')?.[1];
@@ -1924,9 +2056,14 @@ async function handle(req, res) {
     if (!bearer) throw err(400, 'missing_token', 'Send the token as "Authorization: Bearer <token>"');
   }
   const g = needGame(id === 'by-token' ? findByToken(bearer) : id);
+  // A bot playing with its account's API key: its side is tied to the bot account on first use.
+  const keyBind = async (token) => {
+    if (req.headers['x-api-key'] && g.row.status === 'ongoing') bind(g, authSide(g, token), await binder(req));
+  };
   if (want === 'GET') {
     const side = bearer ? authSide(g, bearer) : null;
     if (side) touch(g, side);
+    if (side) await keyBind(bearer);
     if (action === 'pgn') {
       res.writeHead(200, { 'Content-Type': 'application/x-chess-pgn; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         'Content-Disposition': `inline; filename="game-${g.row.id}.pgn"` });
@@ -1936,7 +2073,8 @@ async function handle(req, res) {
     return s && send(res, 200, side ? { ...s, you: SIDE[side] } : s);
   }
   const body = await readJson(req);
-  const s = action === 'claim' ? claim(g, body, await whoami(req)) : POST_ACTIONS[action](g, body);
+  if (action !== 'claim') await keyBind(body.token);
+  const s = action === 'claim' ? claim(g, body, await binder(req)) : POST_ACTIONS[action](g, body);
   return send(res, 200, { ...s, you: SIDE[authSide(g, body.token)] });
 }
 

@@ -52,7 +52,7 @@ if (method() === 'GET') {
     switch ($action) {
         case 'users':
             $rows = $pdo->query('SELECT u.id, u.username, u.created_at, u.api_key_hash IS NOT NULL AS api_key, u.avatar IS NOT NULL AS has_avatar, u.avatar_v,
-                u.is_admin, u.banned_at, u.ban_reason,
+                u.is_admin, u.is_bot, u.banned_at, u.ban_reason,
                 (SELECT COUNT(*) FROM games g WHERE g.user_id = u.id) AS saved_games, (SELECT MAX(updated_at) FROM games g WHERE g.user_id = u.id) AS last_saved
                 FROM users u ORDER BY u.created_at DESC')->fetchAll();
             respond(['admin' => $admin, 'users' => array_map(fn($r) => [
@@ -60,7 +60,7 @@ if (method() === 'GET') {
                 'avatar' => $r['has_avatar'] ? (int)$r['avatar_v'] : 0, 'saved_games' => (int)$r['saved_games'],
                 'last_saved' => $r['last_saved'] === null ? null : (int)$r['last_saved'],
                 'admin' => in_array(strtolower($r['username']), admin_users(), true) ? 'env' : ((int)$r['is_admin'] === 1 ? 'granted' : null),
-                'banned_at' => $r['banned_at'] === null ? null : (int)$r['banned_at'], 'ban_reason' => $r['ban_reason'],
+                'banned_at' => $r['banned_at'] === null ? null : (int)$r['banned_at'], 'ban_reason' => $r['ban_reason'], 'bot' => (int)$r['is_bot'] === 1,
             ], $rows)]);
         // Audit log, newest first: ?before=<id> pages back, ?limit (max 500).
         case 'log':
@@ -116,6 +116,15 @@ switch ($action) {
         if (in_array(strtolower($u['username']), admin_users(), true)) fail(409, 'Admin through ADMIN_USERS: change it in the env');
         $pdo->prepare('UPDATE users SET is_admin = ? WHERE id = ?')->execute([$on ? 1 : 0, $u['id']]);
         audit($admin, $on ? 'user.admin_grant' : 'user.admin_revoke', $u['username']);
+        respond(['ok' => true]);
+
+    // {id, bot: bool}: mark or unmark a bot account (rated on the bots ladder from its next game).
+    case 'bot':
+        $u = target($in, $uid);
+        $on = $in['bot'] ?? null;
+        if (!is_bool($on)) fail(400, 'bot must be true or false');
+        $pdo->prepare('UPDATE users SET is_bot = ? WHERE id = ?')->execute([$on ? 1 : 0, $u['id']]);
+        audit($admin, $on ? 'user.bot' : 'user.unbot', $u['username']);
         respond(['ok' => true]);
 
     // {id, banned: bool, reason?}: a banned account can't log in, its sessions end and its API key stops working.

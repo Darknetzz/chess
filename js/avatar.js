@@ -59,8 +59,9 @@ export function avatarHtml({ name = '', user = null, kind = null } = {}, size = 
   return `<span class="avatar av-${size}${sys ? ' av-sys' : ''}" style="--hue:${hue(user || name)}"${link}${link ? '' : ' aria-hidden="true"'}>${inner}${img}</span>`;
 }
 
-/** Avatar followed by the name; the name links to the profile when the player is an account. */
+/** Avatar followed by the name; the name links to the profile when the player is an account. bot: a bot account (badge). */
 export function playerHtml(p, size = 'sm') {
   const name = esc(p.name || '?');
-  return `<span class="pl">${avatarHtml(p, size)}<span class="pl-name"${p.user ? ` data-user="${esc(p.user)}"` : ''}>${name}</span></span>`;
+  const bot = p.bot ? '<span class="badge bot-badge" title="Bot account: a program plays it">Bot</span>' : '';
+  return `<span class="pl">${avatarHtml(p, size)}<span class="pl-name"${p.user ? ` data-user="${esc(p.user)}"` : ''}>${name}</span>${bot}</span>`;
 }

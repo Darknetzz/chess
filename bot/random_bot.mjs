@@ -2,6 +2,7 @@
 // Example bot: plays random legal moves via the bot API. No npm deps; uses the repo's vendored chess.js.
 //   node bot/random_bot.mjs <base_url> --new [move_time_ms]   create a game, print tokens + spectate URL
 //   node bot/random_bot.mjs <base_url> <game_id> <token>       play the token's side until the game ends
+// BOT_KEY=ck_… (API key of a bot account): play as that bot, so ranked games count on the bots ladder.
 import { Chess } from '../vendor/chess.js/chess.js';
 
 const [base, a, b] = process.argv.slice(2);
@@ -12,7 +13,7 @@ if (!base || !a) {
 const api = (path, { method = 'GET', body, token } = {}) =>
   fetch(new URL(`/api/games${path}`, base), {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(process.env.BOT_KEY ? { 'X-Api-Key': process.env.BOT_KEY } : {}) },
     body: body && JSON.stringify(body),
   }).then(async (r) => ({ status: r.status, data: await r.json() }));
 

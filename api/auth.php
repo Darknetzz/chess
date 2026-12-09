@@ -11,7 +11,7 @@ function me(?int $uid): array
 {
     $out = ['user' => null, 'registration' => registration_open()];
     if ($uid === null) return $out;
-    $st = db()->prepare('SELECT username, settings, api_key_hash IS NOT NULL AS has_key, avatar IS NOT NULL AS has_avatar, avatar_v FROM users WHERE id = ?');
+    $st = db()->prepare('SELECT username, settings, api_key_hash IS NOT NULL AS has_key, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE id = ?');
     $st->execute([$uid]);
     $row = $st->fetch();
     if (!$row) {
@@ -20,7 +20,7 @@ function me(?int $uid): array
         return $out;
     }
     $out['user'] = ['username' => $row['username'], 'settings' => json_decode($row['settings'], true) ?: new stdClass(), 'apiKey' => (bool)$row['has_key'],
-        'avatar' => $row['has_avatar'] ? (int)$row['avatar_v'] : 0, 'admin' => is_admin($row['username'])];
+        'avatar' => $row['has_avatar'] ? (int)$row['avatar_v'] : 0, 'admin' => is_admin($row['username']), 'bot' => (int)$row['is_bot'] === 1];
     return $out;
 }
 
@@ -91,6 +91,14 @@ switch ($action) {
         $key = new_api_key();
         db()->prepare('UPDATE users SET api_key_hash = ? WHERE id = ?')->execute([hash('sha256', $key), $uid]);
         respond(['key' => $key]);
+
+    // {bot: bool}: this account is a bot (a program plays it with the API key): its games are rated on the bots ladder.
+    case 'bot':
+        $uid = require_user();
+        $on = $in['bot'] ?? null;
+        if (!is_bool($on)) fail(400, 'bot must be true or false');
+        db()->prepare('UPDATE users SET is_bot = ? WHERE id = ?')->execute([$on ? 1 : 0, $uid]);
+        respond(me($uid));
 
     case 'apikey_revoke':
         $uid = require_user();

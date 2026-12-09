@@ -263,6 +263,7 @@ function userBadges(r) {
   const b = [];
   if (r.admin === 'env') b.push(badge('admin (env)', 'ok'));
   if (r.admin === 'granted') b.push(badge('admin', 'ok'));
+  if (r.bot) b.push(badge('bot'));
   if (r.banned_at) b.push(`<span class="badge bad" title="${esc(`Banned ${fmtDate(r.banned_at * 1000)}${r.ban_reason ? `: ${r.ban_reason}` : ''}`)}">banned</span>`);
   if (r.id === null) b.push(badge('no account', 'warn'));
   return b.length ? ` ${b.join(' ')}` : '';
@@ -274,6 +275,7 @@ function userActions(r) {
     b.push(btn('password', 'key-round', 'Set a new password'));
     if (r.api_key) b.push(btn('apikey', 'ban', 'Revoke API key'));
     if (r.avatar) b.push(btn('avatar', 'image-off', 'Remove picture'));
+    b.push(r.bot ? btn('unbot', 'user', 'Not a bot account') : btn('makebot', 'bot', 'Mark as a bot account'));
     if (r.username.toLowerCase() !== me) {
       if (r.admin !== 'env' && !r.banned_at) b.push(r.admin ? btn('unadmin', 'shield-off', 'Take away admin rights') : btn('makeadmin', 'shield-check', 'Make admin'));
       if (!r.admin) b.push(r.banned_at ? btn('unban', 'undo-2', 'Lift the ban') : btn('ban', 'ban', 'Ban'));
@@ -308,11 +310,14 @@ $('#users-table').on('click', 'button[data-act]', async (e) => {
     }
     const call = {
       makeadmin: ['admin', { admin: true }], unadmin: ['admin', { admin: false }], unban: ['ban', { banned: false }],
+      makebot: ['bot', { bot: true }], unbot: ['bot', { bot: false }],
     }[act];
     const ask = {
       makeadmin: `Make ${r.username} an admin? They get this page, including user management and settings.`,
       unadmin: `Take away ${r.username}'s admin rights?`,
       unban: `Lift the ban on ${r.username}?`,
+      makebot: `Mark ${r.username} as a bot account? It can then play by API key, and its games from now on are rated on the Bots ladder.`,
+      unbot: `${r.username} is not a bot? Its games from now on are rated with people again.`,
       apikey: `Revoke ${r.username}'s API key? Agents using it lose access to their saved games.`,
       avatar: `Remove ${r.username}'s picture?`,
       logout: `Log ${r.username} out on every device?`,

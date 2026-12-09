@@ -18,6 +18,7 @@ export function initAccount({ onLogin, beforeLogout, onLogout, nav: navOpts }) {
   function render() {
     nav.render(api.user, api.available);
     $('#apikey-fieldset').prop('hidden', !api.user);
+    $('#account-bot').prop('checked', !!api.user?.bot);
     keyState();
     $('#register-submit').prop('hidden', !api.registration);
   }
@@ -109,6 +110,19 @@ export function initAccount({ onLogin, beforeLogout, onLogout, nav: navOpts }) {
       $('#apikey-value').val('');
       keyState();
     } catch (err) {
+      $('#apikey-error').text(err.message || String(err));
+    }
+  });
+
+  // Bot account: a program plays it with the API key; its games are rated on the bots ladder.
+  $('#account-bot').on('change', async (e) => {
+    const on = e.target.checked;
+    try {
+      const me = await api.setBot(on);
+      api.user.bot = !!me.user?.bot;
+      $('#apikey-error').text('');
+    } catch (err) {
+      e.target.checked = !on;
       $('#apikey-error').text(err.message || String(err));
     }
   });

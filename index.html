@@ -190,9 +190,10 @@
               <button type="button" role="tab" data-ladder="overall" aria-selected="true">Overall</button>
               <button type="button" role="tab" data-ladder="players" aria-selected="false">vs players</button>
               <button type="button" role="tab" data-ladder="stockfish" aria-selected="false">vs Stockfish</button>
+              <button type="button" role="tab" data-ladder="bots" aria-selected="false">Bots</button>
             </div>
             <div id="menu-board" class="menu-board"></div>
-            <p class="muted profile-note">Elo ratings (start 1200, K 32) from online games played while logged in. Casual games, games with Stockfish help or from a custom position, against guests or bots, aborted games and games against yourself are not rated. Stockfish counts as 1000 at level 0 up to 3000 at level 20.</p>
+            <p class="muted profile-note">Elo ratings (start 1200, K 32) from ranked online games between accounts, or an account against Stockfish. Ranked games need everyone logged in. Casual games, games with Stockfish help or from a custom position, aborted games and games against yourself are not rated. Stockfish counts as 1000 at level 0 up to 3000 at level 20. Games with a bot account are rated only on the Bots ladder.</p>
           </div>
           <div class="home-card">
             <h2><i data-icon="history"></i>Latest results</h2>
@@ -498,6 +499,8 @@
           <button type="button" id="apikey-create"><i data-icon="key-round"></i><span class="lbl">Create key</span></button>
           <button type="button" id="apikey-revoke"><i data-icon="x"></i><span class="lbl">Revoke</span></button>
         </div>
+        <label class="check"><input type="checkbox" id="account-bot"> Bot account</label>
+        <p class="muted">For a program that plays chess: it plays with this account's API key (header <code>X-Api-Key</code>; <code>BOT_KEY</code> for <code>bot/mcp.mjs</code> and <code>bot/random_bot.mjs</code>), so its sides count in ranked games. Bot games are rated on their own <b>Bots</b> ladder, apart from games between people.</p>
       </fieldset>
     </form>
     <p id="settings-msg" class="modal-error"></p>

@@ -11,10 +11,11 @@ const LADDERS = [
   ['overall', 'Overall'],
   ['players', 'vs players'],
   ['stockfish', 'vs Stockfish'],
+  ['bots', 'Bots'], // shown only once you have a rating there
 ];
 const REFRESH_MS = 20_000;
 
-const pname = (p, side) => ({ name: p.name || p.user || (side === 'white' ? 'White' : 'Black'), user: p.user, kind: p.engine ? 'engine' : p.name === 'Bot' ? 'bot' : null });
+const pname = (p, side) => ({ name: p.name || p.user || (side === 'white' ? 'White' : 'Black'), user: p.user, bot: !!p.bot, kind: p.engine ? 'engine' : p.name === 'Bot' ? 'bot' : null });
 const vs = (g) => `${playerHtml(pname(g.players.white, 'white'))} <span class="muted">vs</span> ${playerHtml(pname(g.players.black, 'black'))}`;
 const tc = (g) => (g.clock ? `${+(g.clock.initial_ms / 60000).toFixed(2)}+${+(g.clock.increment_ms / 1000).toFixed(1)}` : `${Math.round(g.move_time_ms / 1000)}s/move`);
 const moveNo = (ply) => (ply ? `move ${Math.ceil(ply / 2)}` : 'not started');
@@ -57,7 +58,7 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
       return;
     }
     const t = stats.total;
-    const cells = LADDERS.map(([k, label]) => {
+    const cells = LADDERS.filter(([k]) => k !== 'bots' || stats.ratings?.bots).map(([k, label]) => {
       const r = stats.ratings?.[k];
       return `<div class="me-rating"><span class="muted">${label}</span><b>${r ? r.rating : '–'}</b><span class="muted">${r ? `#${r.rank} of ${r.of}` : 'unrated'}</span></div>`;
     }).join('');
@@ -94,13 +95,14 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
   function renderBoard(data) {
     if (!data) return $('#menu-board').html('<p class="muted">The leaderboard is not available right now.</p>');
     if (!data.players.length) {
-      return $('#menu-board').html(`<p class="muted">Nobody is rated here yet. ${ladder === 'stockfish' ? 'Beat Stockfish while logged in' : 'Play a game while logged in'} to get on the board.</p>`);
+      const how = { stockfish: 'Beat Stockfish while logged in', bots: 'Play a ranked game against a bot account (or run one)' }[ladder] || 'Play a ranked game while logged in';
+      return $('#menu-board').html(`<p class="muted">Nobody is rated here yet. ${how} to get on the board.</p>`);
     }
     const me = api.user?.username.toLowerCase();
     $('#menu-board').html(`<table class="profile-table board-table">
       <thead><tr><th>#</th><th>Player</th><th title="Elo rating">Rating</th><th>Games</th><th title="Won / drawn / lost">W/D/L</th></tr></thead>
       <tbody>${data.players.map((p) => `<tr${p.user.toLowerCase() === me ? ' class="me"' : ''}>
-        <td>${p.rank}</td><th>${playerHtml({ name: p.user, user: p.user })}</th><td><b>${p.rating}</b></td><td>${p.games}</td>
+        <td>${p.rank}</td><th>${playerHtml({ name: p.user, user: p.user, bot: p.bot })}</th><td><b>${p.rating}</b></td><td>${p.games}</td>
         <td>${p.wins}/${p.draws}/${p.losses}</td></tr>`).join('')}</tbody>
     </table>`);
   }

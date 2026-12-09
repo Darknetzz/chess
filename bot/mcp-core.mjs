@@ -1,7 +1,7 @@
 // Shared MCP layer for the bot API: tool definitions, JSON-RPC dispatch and result text.
 // Transports (bot/mcp.mjs over stdio, POST /mcp in bot/server.mjs) supply a backend:
 //   create(opts) / get(id, token) / wait(id, since, token) / move(id, token, uci) / resign(id, token) / abort(id, token)
-//   draw(id, token, action) / takeback(id, token, action) / rules(id, token, analysis) / pgn(id, token) -> text / lookup(token) -> id
+//   draw(id, token, action) / takeback(id, token, action) / rules(id, token, analysis) / casual(id, token, action) / pgn(id, token) -> text / lookup(token) -> id
 //   list({ status, player, limit }) -> states (+ recoverable) / library(key, { id } | { limit, offset }) -> web-app game record(s); libraryKey: default key or undefined
 //   recover(id, side) -> state + you + token: a new token for a side of a game the caller's web-app account created
 //   optional: analyse(fen, { lines, depth, ms }) -> { depth, lines: [{ cp, mate, depth, pv }] } (side to move's view) and
@@ -27,6 +27,7 @@ Every tool that takes game_id also works with just your token. list_games shows 
 Lost a token (e.g. an earlier chat ended)? recover_token with game_id and side gives a new token for a side of an ongoing game created with the same web-app account (the server's default key, or your X-Api-Key header); list_games marks those games "recoverable". The old token of that side stops working, so recover only the side you play: with human_side games, never the user's side.
 To play against the user: create_game with human_side; you get only your own token plus a link for the user to play their side in the browser. Give them the link and never move for their side. To let the user play Stockfish while you watch: create_game with engine_side and human_side; give the user the returned link (never a bare token) and spectate with get_board using game_id and wait_since_ply. If the user gives you a token (e.g. the bot token from a "Bot" game in the web client), call get_board with just that token and play only that side.
 Custom start: create_game takes one of fen, pgn, from_game_id (an earlier game here; find them with list_games status/player) or library_game_id (the user's saved games in the web app; find them with list_library_games), plus ply to start after that many of its moves (default: its final position). The new game keeps the moves up to that point as history (the browser can step back through them) and play continues from there; takebacks, abort and first-move limits count only moves played in the new game.
+Ranked games: every side but Stockfish's must be an account. You count as one only with the API key of a bot account (X-Api-Key over HTTP, BOT_KEY over stdio): then create_game is ranked by default and rated on the Bots ladder. Without one, create_game is casual by default; if a ranked game refuses your move (account_required), ask for a casual game with casual request before the first move.
 Before both sides' first moves either side may abort; later, end a lost game with resign. Draws: draw offer/accept/decline (moving also declines). Takebacks: takeback request undoes your last move once the opponent accepts; takeback offer lets the opponent undo their last move (e.g. after the user blunders) if they accept; takeback grant undoes the opponent's last move at once (games created here only). In games against the user, offer or grant takebacks when it suits the game, unless create_game had auto_takeback (then the user's own requests are granted at once). set_analysis turns Stockfish analysis for the web client on/off mid-game (games created through MCP only). Watch "offers" in get_board and answer offers made to you.`;
 const ANALYSIS_NOTE = `Engine analysis: analyze_position asks the server's Stockfish for the evaluation and best lines of a position (a game here at any ply, a FEN, a PGN or a saved library game), e.g. to review a game, explain a position or answer "what should I have played?". Scores are from White's point of view. When you play against the user, do not use it to choose your own moves unless they ask you to.`;
 
@@ -68,7 +69,7 @@ export const ALL_TOOLS = [
         premoves: { type: 'boolean', description: 'Allow players to queue moves (premoves) in the web client. Default true' },
         eval_bar: { type: 'boolean', description: 'Allow players to show the Stockfish evaluation bar (winning chances) in the web client. Default false' },
         analysis: { type: 'boolean', description: 'Allow players to use full Stockfish analysis (best move + line) in the web client. Default false' },
-        rated: { type: 'boolean', description: "Ranked (true, default: counts toward the user's Elo rating) or casual (false: recorded, but off the leaderboard). Always casual with eval_bar, analysis or a custom start position" },
+        rated: { type: 'boolean', description: "Ranked (true) or casual (false: recorded, off the leaderboards). Default: ranked when you play as a bot account (X-Api-Key of an account marked as a bot), else casual. In a ranked game every side but Stockfish must be an account: a bot account (you, by its key) or a logged-in user in the browser; games with a bot are rated on the separate bots ladder. Always casual with eval_bar, analysis or a custom start position" },
         auto_takeback: { type: 'boolean', description: "Grant the user's takeback requests at once, without you accepting (the user's side with human_side, else both sides). Default false: you answer requests, and may offer takebacks yourself" },
         white_name: str('Display name for white (max 40 chars)', { maxLength: 40 }),
         black_name: str('Display name for black (max 40 chars)', { maxLength: 40 }),
@@ -130,6 +131,9 @@ export const ALL_TOOLS = [
   }),
   action('takeback', 'Chess takeback', "Chess takeback (undo): request = ask to take back your last move (and the reply to it, if made); offer = let the opponent take back their last move (e.g. a blunder) if they accept; grant = take back the opponent's last move at once, without their consent (games created through MCP only); accept / decline the opponent's pending one. After the game ended (not on time or abort), request (your last move) or grant (the opponent's) reopens a game created through MCP. Clocks are not refunded.", {
     action: str('request, offer, grant, accept or decline', { enum: ['request', 'offer', 'grant', 'accept', 'decline'] }),
+  }),
+  action('casual', 'Make chess game casual', 'Make a ranked chess game casual, before the first move. request = ask the opponent (e.g. when you have no bot account and the game needs one), accept / decline = answer their request, switch = at once (only the side of the account that created the game).', {
+    action: str('request, accept, decline or switch', { enum: ['request', 'accept', 'decline', 'switch'] }),
   }),
   action('set_analysis', 'Allow chess analysis', 'Chess game setting: turn Stockfish analysis (best move + line) in the web client on or off mid-game. Only in games created through MCP.', {
     enabled: { type: 'boolean', description: 'true allows analysis, false turns it off' },
@@ -330,13 +334,17 @@ export function describe(s, link) {
     : `Move time ${s.move_time_ms} ms`;
   lines.push(`Players: white ${name('white')}, black ${name('black')}. ${time}. Watch: ${link(s.game_id)}`);
   const rule = s.clock ? `clock ${tc(s.clock)}` : `${sec(s.move_time_ms)}s per move`;
-  lines.push(`Rules: ${s.rated === false ? 'casual' : 'ranked'}, ${rule}, premoves ${s.premoves === false ? 'off' : 'allowed'}, eval bar ${s.eval_bar ? 'allowed' : 'off'}, analysis ${s.analysis ? 'allowed' : 'off'} (web client)${s.auto_takeback ? `, takebacks by ${s.auto_takeback} granted at once` : ''}.`);
+  lines.push(`Rules: ${s.rated === false ? 'casual' : 'ranked'}${s.unrated === 'guest' && s.status === 'ongoing' ? ' (counts once both sides are accounts)' : s.unrated && s.rated !== false ? ` (not rated: ${s.unrated})` : ''}, ${rule}, premoves ${s.premoves === false ? 'off' : 'allowed'}, eval bar ${s.eval_bar ? 'allowed' : 'off'}, analysis ${s.analysis ? 'allowed' : 'off'} (web client)${s.auto_takeback ? `, takebacks by ${s.auto_takeback} granted at once` : ''}.`);
   const o = s.offers || {};
   const tail = (c, verb) => (!s.you ? '' : c === s.you ? ' (yours, waiting for the opponent)' : `: answer with ${verb} accept or decline`);
   if (o.draw) lines.push(`Draw offered by ${o.draw}${tail(o.draw, 'draw')}.`);
   if (o.takeback) {
     const what = o.takeback_kind === 'offer' ? `Takeback offered by ${o.takeback} (undoes ${o.takeback === 'white' ? 'black' : 'white'}'s last move)` : `Takeback requested by ${o.takeback}`;
     lines.push(`${what}${tail(o.takeback, 'takeback')}.`);
+  }
+  if (o.casual) lines.push(`Casual game asked for by ${o.casual}${tail(o.casual, 'casual')}.`);
+  if (s.status === 'ongoing' && s.login_required && s.you && !p[s.you]?.user) {
+    lines.push('This ranked game needs an account on your side: send a bot account\'s API key (X-Api-Key), or ask for a casual game with casual request before the first move.');
   }
   if (s.status === 'ongoing' && played(s) < 2) lines.push('Abort is possible until both sides have made their first move.');
   return lines.join('\n');
@@ -407,7 +415,7 @@ async function callTool(backend, name, a = {}, link) {
         const agent = side === 'white' ? 'black' : 'white';
         sideNames(opts, side, agent);
         if (a.auto_takeback) opts.auto_takeback = side;
-        const full = await backend.create(opts);
+        const full = await backend.create({ ...opts, agent_sides: [agent] });
         const { [`${side}_token`]: humanToken, ...s } = full;
         Object.assign(s, { human_side: side, human_link: link(s.game_id, humanToken), agent_side: agent, token: s[`${agent}_token`] });
         return {
@@ -422,7 +430,7 @@ async function callTool(backend, name, a = {}, link) {
         sideNames(opts, other, opts.engine.side);
       } else if (a.human_name !== undefined || a.engine_name !== undefined) fail('"human_name" / "engine_name" need "human_side" or "engine_side"');
       if (a.auto_takeback) opts.auto_takeback = 'both';
-      const s = await backend.create(opts);
+      const s = await backend.create({ ...opts, agent_sides: ['white', 'black'].filter((c) => c !== opts.engine?.side) });
       const tokens = ['white', 'black'].filter((c) => s[`${c}_token`]).map((c) => `${c}_token: ${s[`${c}_token`]}`);
       return { s, text: `Created game ${s.game_id}.\n${tokens.join('\n')}\nKeep tokens secret; pass one to make_move/get_board.\n\n${describe(s, link)}` };
     }
@@ -457,6 +465,14 @@ async function callTool(backend, name, a = {}, link) {
 
 ${describe(s, link)}` };
       return { s, text: `${what} ${done}.\n\n${describe(s, link)}` };
+    }
+    case 'casual': {
+      const token = reqStr(a.token, 'token');
+      const act = choice('action', ['request', 'accept', 'decline', 'switch']);
+      if (!backend.casual) throw { status: 501, code: 'not_available', message: 'Not available on this transport' };
+      const s = await backend.casual(await gameId(token), token, act);
+      const text = s.rated === false ? 'The game is casual now.' : act === 'request' ? 'Asked for a casual game; waiting for the opponent.' : 'Request declined: the game stays ranked.';
+      return { s, text: `${text}\n\n${describe(s, link)}` };
     }
     case 'set_analysis': {
       const token = reqStr(a.token, 'token');

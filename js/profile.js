@@ -13,8 +13,9 @@ const ROWS = [
   ['ranked', 'Ranked'],
   ['casual', 'Casual'],
   ['players', 'vs players'],
+  ['bots', 'vs bots'],
   ['stockfish', 'vs Stockfish'],
-  ['others', 'vs guests & bots'],
+  ['others', 'vs guests'],
   ['white', 'as White'],
   ['black', 'as Black'],
 ];
@@ -79,7 +80,7 @@ export function initProfile({ onAvatarChange }) {
 
   function renderHead(p) {
     $('#profile-avatar').html(avatarHtml({ name: p.username, user: p.username }, 'xl', false));
-    $('#profile-name').text(p.username);
+    $('#profile-name').html(`${esc(p.username)}${p.bot ? ' <span class="badge bot-badge" title="Bot account: a program plays it">Bot</span>' : ''}`);
     $('#profile-since').text(p.createdAt ? `Member since ${new Date(p.createdAt * 1000).toLocaleDateString([], { dateStyle: 'medium' })}` : '');
     $('#profile-edit').prop('hidden', !mine());
     $('#profile-remove').prop('disabled', !p.avatar);
@@ -97,11 +98,11 @@ export function initProfile({ onAvatarChange }) {
       <thead><tr><th></th><th>Games</th><th>Won</th><th>Drawn</th><th>Lost</th><th title="Wins plus half the draws">Score</th></tr></thead>
       <tbody>${ROWS.filter(([k]) => s[k]).map(([k, label]) => `<tr${k === 'total' ? ' class="total"' : ''}><th>${label}</th><td>${s[k].games}</td><td>${s[k].wins}</td><td>${s[k].draws}</td><td>${s[k].losses}</td><td>${pct(s[k])}</td></tr>`).join('')}</tbody>
     </table>
-    <p class="muted profile-note">Online games played while logged in. Ranked = counted toward the rating; casual = everything else (casual by choice, Stockfish help, custom start, and ranked games against a guest or bot, shown as unrated). Aborted games don't count.</p>`);
+    <p class="muted profile-note">Online games played while logged in. Ranked = counted toward a rating (games with a bot account on the Bots ladder); casual = everything else (casual by choice, Stockfish help, custom start, and older ranked games against a guest, shown as unrated). Aborted games don't count.</p>`);
     $('#profile-recent-title').prop('hidden', !s.recent.length);
     $('#profile-recent').html(s.recent.map((g) => {
       const o = g.opponent;
-      const opp = { name: o.name || (g.color === 'white' ? 'Black' : 'White'), user: o.user, kind: g.kind === 'stockfish' ? 'engine' : kindOfName(o.name) };
+      const opp = { name: o.name || (g.color === 'white' ? 'Black' : 'White'), user: o.user, bot: o.bot, kind: g.kind === 'stockfish' ? 'engine' : kindOfName(o.name) };
       const date = new Date(g.at).toLocaleDateString([], { dateStyle: 'medium' });
       const cls = g.outcome === 'win' ? ' won' : g.outcome === 'loss' ? ' lost' : '';
       return `<div class="game-row${cls}">
