@@ -109,8 +109,8 @@ export function initProfile({ onAvatarChange, canEdit = () => false, onEdit }) {
     }
     const pct = (r) => (r.games ? `${Math.round((100 * (r.wins + r.draws / 2)) / r.games)}%` : '–');
     $('#profile-stats').html(`<table class="profile-table">
-      <thead><tr><th></th><th>Games</th><th>Won</th><th>Drawn</th><th>Lost</th><th title="Wins plus half the draws">Score</th></tr></thead>
-      <tbody>${ROWS.filter(([k]) => s[k]).map(([k, label]) => `<tr${k === 'total' ? ' class="total"' : ''}><th>${label}</th><td>${s[k].games}</td><td>${s[k].wins}</td><td>${s[k].draws}</td><td>${s[k].losses}</td><td>${pct(s[k])}</td></tr>`).join('')}</tbody>
+      <thead><tr><th></th><th>Games</th><th class="w">Won</th><th>Drawn</th><th class="l">Lost</th><th title="Wins plus half the draws">Score</th></tr></thead>
+      <tbody>${ROWS.filter(([k]) => s[k]).map(([k, label]) => `<tr${k === 'total' ? ' class="total"' : ''}><th>${label}</th><td>${s[k].games}</td><td class="w">${s[k].wins}</td><td>${s[k].draws}</td><td class="l">${s[k].losses}</td><td>${pct(s[k])}</td></tr>`).join('')}</tbody>
     </table>
     <p class="muted profile-note">Online games played while logged in. Ranked = counted toward a rating (games with a bot account on the Bots ladder); casual = everything else (casual by choice, Stockfish help, custom start, and older ranked games against a guest, shown as unrated). Aborted games don't count.</p>`);
     $('#profile-recent-title').prop('hidden', !s.recent.length);
