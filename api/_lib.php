@@ -57,7 +57,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const USERNAME_RE = '/^[A-Za-z0-9_-]{3,24}$/';
 
 function migrate(PDO $pdo): void
@@ -117,6 +117,20 @@ function migrate(PDO $pdo): void
         ALTER TABLE games ADD COLUMN black_user TEXT NOT NULL DEFAULT '';
         PRAGMA user_version = 4;
         SQL);
+    // Admin page: runtime site settings (override env defaults), deleted usernames (can't be registered again, so nobody
+    // inherits the old account's online games and rating), and a per-user session version (bumped to log out everywhere).
+    if ($version < 5) $pdo->exec(<<<SQL
+        CREATE TABLE IF NOT EXISTS site_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS deleted_users (
+            username TEXT PRIMARY KEY COLLATE NOCASE,
+            deleted_at INTEGER NOT NULL
+        );
+        ALTER TABLE users ADD COLUMN sess_v INTEGER NOT NULL DEFAULT 0;
+        PRAGMA user_version = 5;
+        SQL);
     $pdo->exec('COMMIT');
 }
 
@@ -160,8 +174,71 @@ function body(): array
 
 function user_id(): ?int
 {
+    static $checked = null;
     start_session();
-    return isset($_SESSION['uid']) ? (int)$_SESSION['uid'] : null;
+    if (!isset($_SESSION['uid'])) return null;
+    $uid = (int)$_SESSION['uid'];
+    if ($checked === $uid) return $uid;
+    // An admin can log a user out everywhere (password reset, account deleted): the session's version must still match.
+    $st = db()->prepare('SELECT sess_v FROM users WHERE id = ?');
+    $st->execute([$uid]);
+    $v = $st->fetchColumn();
+    if ($v === false || (int)$v !== (int)($_SESSION['v'] ?? 0)) {
+        $_SESSION = [];
+        session_destroy();
+        return null;
+    }
+    return $checked = $uid;
+}
+
+/** Start a logged-in session for the user (new session id, current session version). */
+function login_session(int $uid): void
+{
+    start_session();
+    session_regenerate_id(true);
+    $st = db()->prepare('SELECT sess_v FROM users WHERE id = ?');
+    $st->execute([$uid]);
+    $_SESSION['uid'] = $uid;
+    $_SESSION['v'] = (int)$st->fetchColumn();
+}
+
+function hash_password(string $pw): string
+{
+    return password_hash($pw, defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT);
+}
+
+/** Runtime site setting from the admin page, or null when unset (then the env default applies). */
+function site_setting(string $key): ?string
+{
+    $st = db()->prepare('SELECT value FROM site_settings WHERE key = ?');
+    $st->execute([$key]);
+    $v = $st->fetchColumn();
+    return $v === false ? null : (string)$v;
+}
+
+function env_flag(string $name, bool $default): bool
+{
+    $v = getenv($name);
+    if ($v === false || $v === '') return $default;
+    return !in_array(strtolower($v), ['0', 'false', 'no', 'off'], true);
+}
+
+/** New sign-ups allowed: the admin page's setting, else REGISTRATION_OPEN (default true). */
+function registration_open(): bool
+{
+    $v = site_setting('registration');
+    return $v === null ? env_flag('REGISTRATION_OPEN', true) : $v === '1';
+}
+
+/** Lower-case usernames in ADMIN_USERS (comma-separated), the same list the bot service uses. */
+function admin_users(): array
+{
+    return array_values(array_filter(array_map(fn($u) => strtolower(trim($u)), explode(',', getenv('ADMIN_USERS') ?: ''))));
+}
+
+function is_admin(string $username): bool
+{
+    return in_array(strtolower($username), admin_users(), true);
 }
 
 function require_user(): int

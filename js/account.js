@@ -26,6 +26,7 @@ export function initAccount({ onLogin, beforeLogout, onLogout }) {
     $('#login-btn').prop('hidden', !api.available || !!api.user);
     $('#logout-btn').prop('hidden', !api.user);
     $('#apikey-btn').prop('hidden', !api.user);
+    $('#admin-link').prop('hidden', !api.user?.admin);
     $('#register-submit').prop('hidden', !api.registration);
   }
 

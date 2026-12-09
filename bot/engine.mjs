@@ -174,6 +174,7 @@ export function enginePool({ maxProcs = 2, maxDepth = 30, maxMs = 2000, hash = 1
     bestMove: (fen, level, capMs) => enqueue(() => search(fen, level, capMs)),
     evaluate: (fen) => enqueue(() => evaluate(fen)),
     analyse: (fen, opts) => enqueue(() => analyse(fen, opts)),
+    stats: () => ({ running, queued: queue.length, max_procs: maxProcs, max_depth: maxDepth, max_ms: maxMs }),
     close: () => idle.splice(0).forEach((p) => p.kill()),
   };
 }

@@ -7,12 +7,6 @@ const FAIL_WINDOW = 15 * 60;
 
 $action = $_GET['a'] ?? 'me';
 
-function registration_open(): bool
-{
-    $v = getenv('REGISTRATION_OPEN');
-    return $v === false || !in_array(strtolower($v), ['0', 'false', 'no', 'off'], true);
-}
-
 function me(?int $uid): array
 {
     $out = ['user' => null, 'registration' => registration_open()];
@@ -26,20 +20,8 @@ function me(?int $uid): array
         return $out;
     }
     $out['user'] = ['username' => $row['username'], 'settings' => json_decode($row['settings'], true) ?: new stdClass(), 'apiKey' => (bool)$row['has_key'],
-        'avatar' => $row['has_avatar'] ? (int)$row['avatar_v'] : 0];
+        'avatar' => $row['has_avatar'] ? (int)$row['avatar_v'] : 0, 'admin' => is_admin($row['username'])];
     return $out;
-}
-
-function login_session(int $uid): void
-{
-    start_session();
-    session_regenerate_id(true);
-    $_SESSION['uid'] = $uid;
-}
-
-function hash_password(string $pw): string
-{
-    return password_hash($pw, defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT);
 }
 
 if (method() === 'GET') {
@@ -57,6 +39,9 @@ switch ($action) {
         $username = str_field($in, 'username', 24);
         $password = $in['password'] ?? '';
         if (!preg_match(USERNAME_RE, $username)) fail(400, 'Username: 3–24 letters, digits, _ or -');
+        $st = db()->prepare('SELECT 1 FROM deleted_users WHERE username = ?');
+        $st->execute([$username]);
+        if ($st->fetchColumn()) fail(409, 'Username is taken');
         if (!is_string($password) || strlen($password) < 8 || strlen($password) > 1024) fail(400, 'Password must be at least 8 characters');
         $st = db()->prepare('INSERT INTO users (username, pass_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(username) DO NOTHING');
         $st->execute([$username, hash_password($password), time()]);

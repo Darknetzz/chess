@@ -208,7 +208,7 @@ body {
 .account { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
 .account[hidden] { display: none; }
 .account-name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-button.link { padding: 2px 4px; border: 0; background: none; color: var(--accent); text-decoration: underline; }
+button.link, a.link { padding: 2px 4px; border: 0; background: none; color: var(--accent); text-decoration: underline; }
 button.link:hover:not(:disabled) { background: none; }
 .muted { color: var(--muted); font-weight: normal; }
 
@@ -321,7 +321,7 @@ button > .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; 
 
 /* Lucide icons */
 .icon { width: 1.15em; height: 1.15em; flex-shrink: 0; vertical-align: -0.2em; }
-button.link > .icon { width: 1em; height: 1em; }
+button.link > .icon, a.link > .icon { width: 1em; height: 1em; }
 .account > .icon { color: var(--muted); }
 h2 > .icon, legend > .icon { margin-right: 6px; color: var(--accent); }
 .ttl { display: inline-flex; align-items: center; gap: 6px; }

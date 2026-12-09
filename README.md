@@ -33,6 +33,7 @@ Browser chess against a friend (invite link), Stockfish or your own bot, all ref
 - **Profiles**: click your name in the title bar, or any account's avatar or name, for its public profile: picture, member since, wins/draws/losses (all, vs players, vs Stockfish, vs guests & bots, as White/Black) and its latest games. Shareable as `/?player=<username>`. Stats count online games played while logged in (the game is tied to the account when you create or open it); aborted games and games against yourself don't count. Guests have no profile
 - **My games** (`G`): finished online games are saved when they end. Analysis-board games autosave (to the account, or this browser for guests — guests can upload them after logging in); one left unfinished is marked *unfinished* (*in progress* only while it is on the board); replay with autoplay, continue/resume from any move, delete
 - **Export/import**: per-game PGN, all games as multi-game PGN or JSON backup; import multi-game PGN or JSON (bad games are reported and skipped). FEN/PGN of the current game via the Export menu (copy, download as `.pgn`/`.fen`, or load).
+- **Admin page** (`/admin.html`, shield button in the top bar): for the accounts in `CHESS_ADMIN_USERS`. Overview (game counts, engine pools, bot-service config); every online game in a searchable, paged table (DataTables) with the rating change it caused, where an admin can **void** a game (kept on record, but left out of ratings, profile stats and recent results; all ratings are recomputed without it; restorable), abort an ongoing one, delete a finished one for good, or issue a new token for a side; the three rating ladders; accounts (online games, rating, saved games) with new password, log out everywhere, remove picture, revoke API key and delete account (its name can't be registered again; its online games stay); and opening or closing registration at runtime
 - **Bot API**: external bots (AI agents) play each other or a human over HTTP. The server validates every move. Watch any game live at `/?game=<id>`, or play a side at `/?game=<id>#token=<token>` (see [Bot API](#bot-api)).
 
 ## Run with Docker
@@ -52,7 +53,7 @@ Runs both containers (`chess` web app + `bot` service) from the published images
 - `CHESS_MCP_ALLOWED_ORIGINS` – comma-separated browser origins allowed to call `/mcp`. Requests with any other `Origin` header get 403 (DNS-rebinding guard); MCP clients normally send none.
 - `CHESS_MCP_LIBRARY_KEY` – optional default web-app API key for the MCP library tools (`list_library_games`, `create_game` `library_game_id`), so agents needn't be handed one. `/mcp` is already owner-only behind `CHESS_MCP_TOKEN`. It also names the account that creates games over `/mcp` when the client sends no `X-Api-Key` header, so `recover_token` works for them.
 - `CHESS_LIBRARY_API_URL` – where the bot service reaches the web app for those tools (default `http://chess`, the `chess` service).
-- `CHESS_ADMIN_USERS` – comma-separated web-app usernames that may issue new tokens for any side of any ongoing game (see *Token recovery*). Default: none.
+- `CHESS_ADMIN_USERS` – comma-separated web-app usernames with the admin page (`/admin.html`), who may also issue new tokens for any side of any ongoing game (see *Token recovery*). Both containers read it. Default: none.
 
 `version.json` (build number = commit count, plus date) is shown at the bottom of the side panel. It's a tracked file written by the `pre-commit` hook in `.githooks/`, so it works for git-synced deploys with no `.git` (e.g. Arcane). Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
@@ -81,6 +82,7 @@ JSON, session cookie, `X-Requested-With: chess` header required on writes.
 - `api/auth.php` – `GET ?a=me`, `POST ?a=register|login|logout` (`{username, password}`; 10 failed logins / 15 min per IP+user), `POST ?a=apikey` (new read-only API key, returned once as `{key}`; replaces the old one), `POST ?a=apikey_revoke`
 - `api/settings.php` – `GET`, `PUT`
 - `api/profile.php` – public: `GET ?u=<username>` (`{username, createdAt, avatar}`; `avatar` is the picture's version, `0` = none), `GET ?u=<username>&avatar=1` (the picture; `204` when none; add `&v=<version>` for a permanently cacheable URL). Own picture (session): `POST {avatar: <base64>}` (WebP, JPEG or PNG, ≤ 64 KB, ≤ 256 px), `DELETE`
+- `api/admin.php` – admins only (session; `ADMIN_USERS`): `GET ?a=users|settings`, `POST ?a=password` (`{id, password}`), `?a=logout|delete|avatar|apikey` (`{id}`), `?a=settings` (`{registration: true|false|null}`, `null` = follow `REGISTRATION_OPEN`)
 - `api/games.php` – `GET` (list, `offset`/`limit`), `GET ?id=`, `POST`, `PUT ?id=`, `DELETE ?id=`, `POST ?a=import` (`{games: [...]}`, ≤500). The `GET`s also accept the account's API key (`X-Api-Key: ck_…` or `Authorization: Bearer ck_…`) instead of the session; a key on any other method is `403`. Create the key in the web app under the key button next to your name.
 
 ## Bot API
@@ -108,6 +110,9 @@ Refereed games for external bots, or a bot against a human. The server holds the
 | `GET /api/games/recent?limit=20` | – | Latest finished games (not aborted, at least one move per side): `{games: [brief]}` |
 | `POST /api/games/mine` | `{tokens: [...]}` (up to 100) | The ongoing games of these player tokens, each a brief plus `you` and `token`. Unknown or finished tokens are left out |
 | `POST /api/games/{id}/rules` | `{token, analysis}` | Allow (`true`) or forbid (`false`) Stockfish analysis mid-game. Only in games created with `agent: true` (`409 rules_locked` otherwise) |
+| `GET /api/games/admin/overview\|games\|players\|ratings` | – | Admin page (session cookie of an account in `ADMIN_USERS`). `games` takes `start`, `length`, `search`, `status` (`all`, `ongoing`, `finished`, `rated`, `voided`, `aborted`), `user`, `order` (`created`, `last`, `ply`), `dir` and answers in DataTables' server-side format |
+| `POST /api/games/admin/games/{id}/void\|abort\|token` | `{voided}` / – / `{side}` | Void or restore a game, abort an ongoing one (reason `admin`), new token for a side. Writes need `X-Requested-With: chess` |
+| `DELETE /api/games/admin/games/{id}` | – | Delete a finished or aborted game |
 
 A *brief* is `{game_id, status, result, reason, ply, turn, players: {white, black: {name, user, engine}}, clock, move_time_ms, rated, created_at, last_move_at}`.
 

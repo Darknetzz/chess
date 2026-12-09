@@ -9,7 +9,7 @@ RUN a2enmod headers deflate proxy proxy_http \
  && echo 'expose_php = Off' > "$PHP_INI_DIR/conf.d/zz-chess.ini" \
  && mkdir -p /data && chown www-data:www-data /data
 
-COPY --chown=www-data:www-data index.html .htaccess /var/www/html/
+COPY --chown=www-data:www-data index.html admin.html .htaccess /var/www/html/
 COPY --chown=www-data:www-data css /var/www/html/css
 COPY --chown=www-data:www-data js /var/www/html/js
 COPY --chown=www-data:www-data img /var/www/html/img

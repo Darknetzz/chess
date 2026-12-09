@@ -1,0 +1,148 @@
+// Admin endpoints (/api/games/admin/*): run with `node --test bot/*.test.mjs`.
+// Starts bot/server.mjs on a temp DATA_DIR against a stub of the web app's auth.php (session cookie -> username).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SIDS = { alice: 'sidalice0123456789', bob: 'sidbob00123456789', boss: 'sidboss0123456789' };
+const SERVER = fileURLToPath(new URL('./server.mjs', import.meta.url));
+
+const webApp = http.createServer((req, res) => {
+  const sid = /chess_sid=([^;]+)/.exec(req.headers.cookie || '')?.[1];
+  const user = (sid && Object.keys(SIDS).find((u) => SIDS[u] === sid)) || null;
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ user: user && { username: user } }));
+});
+
+let dir, base, proc;
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'chess-admin-'));
+  await new Promise((r) => webApp.listen(0, '127.0.0.1', r));
+  const port = 40000 + Math.floor(Math.random() * 20000);
+  base = `http://127.0.0.1:${port}`;
+  proc = spawn(process.execPath, [SERVER], {
+    env: {
+      ...process.env, PORT: String(port), DATA_DIR: dir, ADMIN_USERS: 'Boss', MCP_TOKEN: '',
+      LIBRARY_API_URL: `http://127.0.0.1:${webApp.address().port}`, BOT_ENGINE_MAX_PROCS: '1', BOT_ANALYSIS_MAX_PROCS: '0',
+    },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`${base}/healthz`)).ok) return;
+    } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('bot server did not start');
+});
+
+after(async () => {
+  const done = new Promise((r) => proc.once('exit', r));
+  proc.kill('SIGTERM');
+  await done;
+  webApp.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const as = (user) => (user ? { Cookie: `chess_sid=${SIDS[user]}`, 'X-Requested-With': 'chess' } : {});
+const rest = (path, { method = 'GET', body, user } = {}) =>
+  fetch(`${base}/api/games${path}`, { method, headers: { 'Content-Type': 'application/json', ...as(user) }, body: body && JSON.stringify(body) })
+    .then(async (r) => ({ status: r.status, data: await r.json() }));
+
+/** A rated game alice (white) vs bob (black) that black wins by fool's mate. */
+async function foolsMate() {
+  const { data: g } = await rest('', { method: 'POST', body: { me: 'white' }, user: 'alice' });
+  await rest(`/${g.game_id}/claim`, { method: 'POST', body: { token: g.black_token }, user: 'bob' });
+  for (const [move, token] of [['f2f3', g.white_token], ['e7e5', g.black_token], ['g2g4', g.white_token], ['d8h4', g.black_token]]) {
+    const r = await rest(`/${g.game_id}/move`, { method: 'POST', body: { token, move } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+  }
+  return g;
+}
+
+const rating = async (user) => (await rest('/leaderboard?kind=overall')).data.players.find((p) => p.user === user)?.rating ?? null;
+
+test('only admins get in; writes need the CSRF header', async () => {
+  assert.equal((await rest('/admin/overview')).status, 401);
+  assert.equal((await rest('/admin/overview', { user: 'alice' })).data.error, 'not_admin');
+  const ok = await rest('/admin/overview', { user: 'boss' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.admin, 'boss');
+  assert.deepEqual(ok.data.config.admins, ['boss']);
+
+  const { data: g } = await rest('', { method: 'POST', body: {} });
+  const noCsrf = await fetch(`${base}/api/games/admin/games/${g.game_id}/abort`, { method: 'POST', headers: { Cookie: `chess_sid=${SIDS.boss}` }, body: '{}' });
+  assert.equal(noCsrf.status, 403);
+  assert.equal((await rest(`/admin/games/${g.game_id}`, { method: 'POST', user: 'boss' })).status, 405);
+});
+
+test('voiding a game undoes its rating change and hides it from stats; restoring brings it back', async () => {
+  const g = await foolsMate();
+  assert.equal(await rating('bob'), 1216);
+  assert.equal(await rating('alice'), 1184);
+
+  const row = (await rest(`/admin/games?search=${g.game_id}`, { user: 'boss' })).data.data[0];
+  assert.equal(row.white.delta, -16);
+  assert.equal(row.black.delta, 16);
+
+  const v = await rest(`/admin/games/${g.game_id}/void`, { method: 'POST', body: { voided: true }, user: 'boss' });
+  assert.equal(v.data.voided, true);
+  assert.equal(v.data.black.delta, null);
+  assert.equal(await rating('bob'), null);
+  assert.equal((await rest('/stats?user=bob')).data.total.games, 0);
+  assert.equal((await rest('/recent')).data.games.some((x) => x.game_id === g.game_id), false);
+  assert.equal((await rest(`/${g.game_id}`)).data.voided, true);
+  assert.equal((await rest('/admin/games?status=voided', { user: 'boss' })).data.recordsFiltered, 1);
+
+  await rest(`/admin/games/${g.game_id}/void`, { method: 'POST', body: { voided: false }, user: 'boss' });
+  assert.equal(await rating('bob'), 1216);
+  assert.equal((await rest('/stats?user=bob')).data.total.wins, 1);
+});
+
+test('abort ends an ongoing game at any point; delete removes finished games only', async () => {
+  const { data: g } = await rest('', { method: 'POST', body: {} });
+  await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.white_token, move: 'e2e4' } });
+  await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.black_token, move: 'e7e5' } });
+  assert.equal((await rest(`/admin/games/${g.game_id}`, { method: 'DELETE', user: 'boss' })).data.error, 'ongoing');
+
+  const a = await rest(`/admin/games/${g.game_id}/abort`, { method: 'POST', user: 'boss' });
+  assert.equal(a.data.status, 'aborted');
+  assert.equal(a.data.reason, 'admin');
+  assert.equal((await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.white_token, move: 'g1f3' } })).status, 409);
+
+  const d = await rest(`/admin/games/${g.game_id}`, { method: 'DELETE', user: 'boss' });
+  assert.equal(d.data.deleted, true);
+  assert.equal((await rest(`/${g.game_id}`)).status, 404);
+
+  const r0 = await rating('bob');
+  const f = await foolsMate();
+  assert.notEqual(await rating('bob'), r0);
+  await rest(`/admin/games/${f.game_id}`, { method: 'DELETE', user: 'boss' });
+  assert.equal(await rating('bob'), r0); // recomputed without it
+  assert.equal((await rest(`/admin/games?search=${f.game_id}`, { user: 'boss' })).data.recordsFiltered, 0);
+});
+
+test('games list filters and pages; players and ratings list accounts; admin issues tokens', async () => {
+  const all = (await rest('/admin/games?length=1&status=all', { user: 'boss' })).data;
+  assert.equal(all.data.length, 1);
+  assert.ok(all.recordsTotal >= 2);
+  const bobs = (await rest('/admin/games?user=BOB&status=finished', { user: 'boss' })).data;
+  assert.ok(bobs.data.every((r) => r.black.user === 'bob' || r.white.user === 'bob'));
+
+  const players = (await rest('/admin/players', { user: 'boss' })).data.players;
+  const alice = players.find((p) => p.user === 'alice');
+  assert.ok(alice.finished >= 1 && alice.created >= 1 && alice.ratings.overall);
+  const ratings = (await rest('/admin/ratings', { user: 'boss' })).data;
+  assert.equal(ratings.start, 1200);
+  assert.ok(ratings.players.some((p) => p.user === 'bob'));
+
+  const { data: g } = await rest('', { method: 'POST', body: {} });
+  const t = await rest(`/admin/games/${g.game_id}/token`, { method: 'POST', body: { side: 'black' }, user: 'boss' });
+  assert.equal(t.data.you, 'black');
+  assert.ok(t.data.token && t.data.token !== g.black_token);
+});

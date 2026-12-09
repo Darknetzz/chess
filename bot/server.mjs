@@ -204,6 +204,15 @@ if (db.prepare('PRAGMA user_version').get().user_version < 13) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 14) {
+  // voided: 1 = set aside by an admin: kept for the record but left out of ratings, profile stats and recent results.
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN voided INTEGER NOT NULL DEFAULT 0;
+    PRAGMA user_version = 14;
+    COMMIT;
+  `);
+}
 const q = {
   insert: db.prepare(`INSERT INTO games (id, created_at, white_hash, black_hash, move_time_ms, deadline_at, white_name, black_name, engine_side, engine_level,
     clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side, rated,
@@ -227,14 +236,14 @@ const q = {
   // Finished games of an account, newest first (profile stats). Aborted games and games against oneself don't count.
   byUser: db.prepare(`SELECT id, created_at, last_move_at, status, reason, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated
     FROM games WHERE (white_user = :user OR black_user = :user) AND status NOT IN ('ongoing', 'aborted')
-    AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user) ORDER BY created_at DESC`),
+    AND voided = 0 AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user) ORDER BY created_at DESC`),
   // Rated games (leaderboard), oldest first: ranked, decisive or drawn, an account on at least one side, not against oneself, no Stockfish help.
-  rated: db.prepare(`SELECT result, white_name, black_name, white_user, black_user, engine_side, engine_level, client_engine_side
+  rated: db.prepare(`SELECT id, result, white_name, black_name, white_user, black_user, engine_side, engine_level, client_engine_side
     FROM games WHERE status NOT IN ('ongoing', 'aborted') AND result IN ('1-0', '0-1', '1/2-1/2')
     AND (white_user IS NOT NULL OR black_user IS NOT NULL) AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user)
-    AND rated = 1 AND analysis = 0 AND eval_bar = 0 ORDER BY COALESCE(last_move_at, created_at), created_at`),
+    AND rated = 1 AND analysis = 0 AND eval_bar = 0 AND voided = 0 ORDER BY COALESCE(last_move_at, created_at), created_at`),
   // Latest finished games with at least one move per side (menu: recent results).
-  recent: db.prepare(`SELECT * FROM games WHERE status NOT IN ('ongoing', 'aborted') AND instr(moves, ' ') > 0
+  recent: db.prepare(`SELECT * FROM games WHERE status NOT IN ('ongoing', 'aborted') AND voided = 0 AND instr(moves, ' ') > 0
     ORDER BY COALESCE(last_move_at, created_at) DESC LIMIT ?`),
 };
 
@@ -375,6 +384,7 @@ function finish(g, status, result, reason) {
   Object.assign(g.row, { status, result, reason, deadline_at: null, draw_offer: null, takeback_offer: null });
   clearTimeout(g.timer);
   live.delete(g.row.id);
+  ratingsCache = null; // the ladders change with it
 }
 
 /** Outcome after a move, or null if the game goes on. */
@@ -497,6 +507,7 @@ function state(g) {
     premoves: r.premoves !== 0,
     eval_bar: r.eval_bar === 1,
     analysis: r.analysis === 1,
+    voided: r.voided === 1, // set aside by an admin: no rating, stats or recent results
     rated: r.rated === 1, // ranked: counts toward Elo (when both sides are accounts, or an account vs Stockfish)
     rules_changeable: r.agent === 1,
     agent: r.agent === 1, // created by an MCP agent: a finished game (not on time/abort) can be reopened by a takeback request
@@ -870,6 +881,7 @@ function ratings() {
     e.peak = Math.max(e.peak, e.rating);
   };
   const expect = (r, opp) => 1 / (1 + 10 ** ((opp - r) / 400));
+  const deltas = new Map(); // game id -> { w, b }: rating change on the overall ladder (admin page)
   for (const g of q.rated.all()) {
     const engineSide = g.engine_side || g.client_engine_side;
     const users = { w: g.white_user, b: g.black_user };
@@ -882,8 +894,10 @@ function ratings() {
       const s = score(g.result, c);
       for (const ladder of ['overall', 'stockfish']) {
         const e = entry(ladder, users[c]);
-        e.rating += ELO_K * (s - expect(e.rating, sf));
+        const d = ELO_K * (s - expect(e.rating, sf));
+        e.rating += d;
         tally(e, s);
+        if (ladder === 'overall') deltas.set(g.id, { [c]: d });
       }
     } else if (users.w && users.b) {
       const s = score(g.result, 'w');
@@ -891,14 +905,16 @@ function ratings() {
         const w = entry(ladder, users.w);
         const b = entry(ladder, users.b);
         const ew = expect(w.rating, b.rating);
-        w.rating += ELO_K * (s - ew);
-        b.rating += ELO_K * (1 - s - (1 - ew));
+        const dw = ELO_K * (s - ew);
+        w.rating += dw;
+        b.rating -= dw;
+        if (ladder === 'overall') deltas.set(g.id, { w: dw, b: -dw });
         tally(w, s);
         tally(b, 1 - s);
       }
     }
   }
-  const out = { at: Date.now() };
+  const out = { at: Date.now(), deltas };
   for (const k of LADDERS) {
     const list = [...ladders[k].values()]
       .map((e) => ({ ...e, rating: Math.round(e.rating), peak: Math.round(e.peak) }))
@@ -1509,6 +1525,189 @@ async function handleMcp(req, res) {
   return send(res, code === RPC.version || code === RPC.headerMismatch || code === RPC.invalid ? 400 : 200, reply);
 }
 
+// ---------- admin (/api/games/admin/*) ----------
+// For the web app's admin page: accounts in ADMIN_USERS, identified by their web-app session cookie (never an API key).
+const ADMIN_STATUS = {
+  all: '1',
+  ongoing: "status = 'ongoing'",
+  finished: "status NOT IN ('ongoing', 'aborted')",
+  aborted: "status = 'aborted'",
+  voided: 'voided = 1',
+  rated: "rated = 1 AND analysis = 0 AND eval_bar = 0 AND voided = 0 AND status NOT IN ('ongoing', 'aborted')",
+};
+const ADMIN_ORDER = { created: 'created_at', last: 'COALESCE(last_move_at, created_at)', ply: "length(moves) - length(replace(moves, ' ', ''))" };
+const qa = {
+  count: db.prepare('SELECT COUNT(*) AS n FROM games'),
+  del: db.prepare('DELETE FROM games WHERE id = ?'),
+  void: db.prepare('UPDATE games SET voided = ? WHERE id = ?'),
+  overview: db.prepare(`SELECT COUNT(*) AS total, SUM(status = 'ongoing') AS ongoing, SUM(status = 'aborted') AS aborted, SUM(voided = 1) AS voided,
+    SUM(status NOT IN ('ongoing', 'aborted')) AS finished, SUM(created_at >= :day) AS day, SUM(created_at >= :week) AS week,
+    SUM(engine_side IS NOT NULL OR client_engine_side IS NOT NULL) AS stockfish, SUM(mcp = 1) AS mcp FROM games`),
+  // Per account: finished (not aborted) games, ongoing games, games created, last activity.
+  players: db.prepare(`SELECT user, SUM(status NOT IN ('ongoing', 'aborted')) AS finished, SUM(status = 'ongoing') AS ongoing, MAX(at) AS last
+    FROM (SELECT white_user AS user, status, COALESCE(last_move_at, created_at) AS at FROM games WHERE white_user IS NOT NULL
+      UNION ALL SELECT black_user, status, COALESCE(last_move_at, created_at) FROM games WHERE black_user IS NOT NULL AND (white_user IS NULL OR black_user <> white_user))
+    GROUP BY lower(user)`),
+  created: db.prepare('SELECT lower(creator) AS user, COUNT(*) AS n FROM games WHERE creator IS NOT NULL GROUP BY lower(creator)'),
+};
+
+async function needAdmin(req) {
+  const user = await whoami(req);
+  if (!user) throw err(401, 'no_account', 'Sign in with an admin account');
+  if (!ADMINS.has(user.toLowerCase())) throw err(403, 'not_admin', `${user} is not an admin (ADMIN_USERS)`);
+  if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'chess') throw err(403, 'csrf', 'Missing "X-Requested-With: chess" header');
+  return user;
+}
+
+/** One game as a row of the admin games table. */
+function adminRow(row, deltas) {
+  const g = live.get(row.id);
+  const r = g ? g.row : row;
+  const d = deltas.get(r.id);
+  const side = (c) => ({
+    name: r[`${SIDE[c]}_name`] || null,
+    user: r[`${SIDE[c]}_user`] || null,
+    engine: r.engine_side === c ? { level: r.engine_level } : r.client_engine_side === c ? { browser: true } : null,
+    delta: d && d[c] != null ? Math.round(d[c] * 10) / 10 : null,
+  });
+  return {
+    game_id: r.id, status: r.status, result: r.result, reason: r.reason,
+    ply: r.moves ? r.moves.split(' ').length - (r.start_ply || 0) : 0,
+    white: side('w'), black: side('b'),
+    rated: r.rated === 1, voided: r.voided === 1, assisted: r.analysis === 1 || r.eval_bar === 1,
+    custom_start: r.start_fen != null || (r.start_ply || 0) > 0,
+    clock: isClock(r) ? { initial_ms: r.clock_ms, increment_ms: r.increment_ms } : null,
+    move_time_ms: r.move_time_ms,
+    creator: r.creator || null, mcp: r.mcp === 1, agent: r.agent === 1,
+    connected: g ? { white: connected(g, 'w'), black: connected(g, 'b') } : null,
+    created_at: r.created_at, last_move_at: r.last_move_at,
+  };
+}
+
+/**
+ * Games table for the admin page, in DataTables' server-side format: draw, start, length, search (id, names, accounts),
+ * status (ADMIN_STATUS), user (an account on either side), order (ADMIN_ORDER), dir.
+ */
+function adminGames(p) {
+  const where = [ADMIN_STATUS[p.get('status')] ?? '1'];
+  const args = {};
+  const user = (p.get('user') || '').trim();
+  if (user) {
+    where.push('(white_user = :user OR black_user = :user)');
+    args.user = user;
+  }
+  const search = (p.get('search') || '').trim().toLowerCase().slice(0, 60);
+  if (search) {
+    where.push(`(instr(lower(id), :s) > 0 OR instr(lower(white_name), :s) > 0 OR instr(lower(black_name), :s) > 0
+      OR instr(lower(COALESCE(white_user, '')), :s) > 0 OR instr(lower(COALESCE(black_user, '')), :s) > 0 OR instr(lower(COALESCE(creator, '')), :s) > 0)`);
+    args.s = search;
+  }
+  const order = ADMIN_ORDER[p.get('order')] ?? ADMIN_ORDER.created;
+  const dir = p.get('dir') === 'asc' ? 'ASC' : 'DESC';
+  const start = Math.max(0, Number.parseInt(p.get('start'), 10) || 0);
+  const length = Math.min(500, Math.max(1, Number.parseInt(p.get('length'), 10) || 50));
+  const cond = where.join(' AND ');
+  const filtered = db.prepare(`SELECT COUNT(*) AS n FROM games WHERE ${cond}`).get(args).n;
+  const rows = db.prepare(`SELECT * FROM games WHERE ${cond} ORDER BY ${order} ${dir}, id LIMIT ${length} OFFSET ${start}`).all(args);
+  const { deltas } = ratings();
+  return {
+    draw: Number.parseInt(p.get('draw'), 10) || 0,
+    recordsTotal: qa.count.get().n,
+    recordsFiltered: filtered,
+    data: rows.map((r) => adminRow(r, deltas)),
+  };
+}
+
+function adminOverview(admin) {
+  const now = Date.now();
+  const c = qa.overview.get({ day: now - 86_400_000, week: now - 7 * 86_400_000 });
+  const r = ratings();
+  return {
+    admin,
+    games: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v ?? 0])),
+    live: liveGames(50).games.length,
+    in_memory: live.size,
+    rated_players: Object.fromEntries(LADDERS.map((k) => [k, r[k].length])),
+    engines: engines.stats(),
+    analysis: analysers ? analysers.stats() : null,
+    config: {
+      default_move_time_ms: DEFAULT_MOVE_MS, create_per_hour: CREATE_PER_HOUR, proxy_hops: PROXY_HOPS, wait_ms: WAIT_MS,
+      mcp: !!MCP_TOKEN, mcp_library_key: !!MCP_LIBRARY_KEY, admins: [...ADMINS], elo: { start: ELO_START, k: ELO_K },
+    },
+    uptime_s: Math.round(process.uptime()),
+  };
+}
+
+/** Accounts seen in games, with game counts and ratings (joined with the web app's user list on the admin page). */
+function adminPlayers() {
+  const r = ratings();
+  const out = new Map();
+  const get = (user) => {
+    const k = user.toLowerCase();
+    if (!out.has(k)) out.set(k, { user, finished: 0, ongoing: 0, created: 0, last: null, ratings: {} });
+    return out.get(k);
+  };
+  for (const p of qa.players.all()) Object.assign(get(p.user), { finished: p.finished ?? 0, ongoing: p.ongoing ?? 0, last: p.last });
+  for (const c of qa.created.all()) get(c.user).created = c.n;
+  for (const k of LADDERS) for (const e of r[k]) get(e.user).ratings[k] = { rating: e.rating, peak: e.peak, rank: e.rank, games: e.games, wins: e.wins, draws: e.draws, losses: e.losses };
+  return { players: [...out.values()] };
+}
+
+/** Abort an ongoing game at any point: no result, nobody's rating moves. */
+function adminAbort(g) {
+  needOngoing(g);
+  finish(g, 'aborted', '*', 'admin');
+  persist(g);
+  wake(g);
+}
+
+/** Delete a finished game for good (an ongoing one must be aborted first). */
+function adminDelete(g) {
+  if (g.row.status === 'ongoing') throw err(409, 'ongoing', 'Abort the game before deleting it');
+  qa.del.run(g.row.id);
+  ratingsCache = null;
+}
+
+/** Void (or restore) a game: it stays on record, but no longer counts for ratings, profile stats or recent results. */
+function adminVoid(g, voided) {
+  if (typeof voided !== 'boolean') throw err(400, 'invalid_voided', '"voided" must be true or false');
+  g.row.voided = voided ? 1 : 0;
+  qa.void.run(g.row.voided, g.row.id);
+  ratingsCache = null;
+  if (g.row.status === 'ongoing') wake(g);
+}
+
+const ADMIN_ROUTE = /^\/api\/games\/admin\/(?:(overview|games|players|ratings)|games\/([A-Za-z0-9]{10})(?:\/(void|abort|token))?)\/?$/;
+
+async function handleAdmin(req, res, url) {
+  const m = ADMIN_ROUTE.exec(url.pathname);
+  if (!m) throw err(404, 'not_found', 'Unknown endpoint');
+  const [, list, id, action] = m;
+  const want = list ? 'GET' : action ? 'POST' : 'DELETE';
+  if (req.method !== want) {
+    res.setHeader('Allow', want);
+    throw err(405, 'method_not_allowed', `Use ${want} for this endpoint`);
+  }
+  const admin = await needAdmin(req);
+  if (list === 'overview') return send(res, 200, adminOverview(admin));
+  if (list === 'games') return send(res, 200, adminGames(url.searchParams));
+  if (list === 'players') return send(res, 200, adminPlayers());
+  if (list === 'ratings') {
+    const r = ratings();
+    return send(res, 200, { start: ELO_START, ...Object.fromEntries(LADDERS.map((k) => [k, r[k]])) });
+  }
+  const g = needGame(id);
+  if (!action) {
+    adminDelete(g);
+    return send(res, 200, { game_id: id, deleted: true });
+  }
+  const body = await readJson(req);
+  if (action === 'token') return send(res, 200, reissue(g, admin, body.side));
+  if (action === 'abort') adminAbort(g);
+  else adminVoid(g, body.voided);
+  return send(res, 200, adminRow(g.row, ratings().deltas));
+}
+
 const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|pgn|recover))?)?\/?$/;
 const POST_ACTIONS = { move, name: rename, resign, abort, draw, takeback, rules };
 
@@ -1516,6 +1715,7 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/healthz') return send(res, 200, { ok: true });
   if (url.pathname === '/mcp') return handleMcp(req, res);
+  if (url.pathname === '/api/games/admin' || url.pathname.startsWith('/api/games/admin/')) return handleAdmin(req, res, url);
   const lists = {
     stats: () => stats(url.searchParams.get('user')),
     leaderboard: () => leaderboard(url.searchParams.get('kind') || 'overall', url.searchParams.get('limit')),

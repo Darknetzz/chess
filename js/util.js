@@ -18,6 +18,7 @@ export function endText(status, reason) {
     case 'draw': return DRAW_TEXT[reason] ? `Draw by ${DRAW_TEXT[reason]}` : 'Draw';
     case 'aborted':
       if (reason === 'not_joined') return 'Aborted, the opponent never joined';
+      if (reason === 'admin') return 'Aborted by an admin';
       return reason?.endsWith('_aborted') ? `Aborted by ${who}` : `Aborted, ${who} made no first move`;
     default: return String(status ?? '').replace(/_/g, ' ');
   }
