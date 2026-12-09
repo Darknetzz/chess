@@ -31,6 +31,15 @@ const fail = (e) => alertDialog(e.message);
 
 const fmtDate = (ms) => (ms ? new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const fmtDay = (ms) => (ms ? new Date(ms).toLocaleDateString([], { dateStyle: 'medium' }) : '—');
+/** "just now", "5 min ago", "3 h ago", "2 days ago", then the date. */
+const ago = (ms) => {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 120) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)} day${s < 86400 * 2 ? '' : 's'} ago`;
+  return fmtDay(ms);
+};
 const fmtMs = (ms) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
 const btn = (act, name, title, extra = '', label = '') => `<button type="button" class="icon-btn${act === 'delete' ? ' danger' : ''}" data-act="${act}" title="${esc(title)}" aria-label="${esc(title)}" ${extra}>${icon(name)}${label}</button>`;
 const badge = (text, cls = '') => `<span class="badge ${cls}">${esc(text)}</span>`;
@@ -250,7 +259,7 @@ loaders.users = async () => {
   const rows = users.map((u) => ({ ...u, online: byName.get(u.username.toLowerCase()) || null }));
   const known = new Set(users.map((u) => u.username.toLowerCase()));
   // Usernames still on games but without an account (deleted accounts).
-  for (const p of players) if (!known.has(p.user.toLowerCase())) rows.push({ id: null, username: p.user, name: null, online: p, created_at: null, saved_games: 0, api_key: false, avatar: 0 });
+  for (const p of players) if (!known.has(p.user.toLowerCase())) rows.push({ id: null, username: p.user, name: null, online: p, created_at: null, last_seen: null, saved_games: 0, api_key: false, avatar: 0 });
   if (!tables.users) {
     tables.users = new DataTable('#users-table', {
       data: [],
@@ -258,8 +267,9 @@ loaders.users = async () => {
       order: [[2, 'desc']],
       columns: [
         { title: 'Account', data: 'username', render: (u, t, r) => (t !== 'display' ? u : `${userLink(u)}${userBadges(r)}`) },
-        { title: 'Name', data: 'name', render: (v, t) => (t !== 'display' ? v ?? '' : v ? esc(v) : '<span class="muted">—</span>') },
+        { title: 'Name', data: 'name', className: 'u-name', render: (v, t) => (t !== 'display' ? v ?? '' : v ? esc(v) : '<span class="muted">—</span>') },
         { title: 'Joined', data: 'created_at', render: (v, t) => (t === 'display' ? fmtDay(v && v * 1000) : v ?? 0) },
+        { title: 'Last seen', data: 'last_seen', render: (v, t) => (t === 'display' ? (v ? `<span title="${esc(fmtDate(v * 1000))}">${esc(ago(v * 1000))}</span>` : '<span class="muted">—</span>') : v ?? 0) },
         { title: 'Rating', data: (r) => r.online?.ratings?.overall?.rating ?? null, className: 'dt-right', render: (v, t) => (t === 'display' ? v ?? '—' : v ?? 0) },
         { title: 'Online games', data: (r) => r.online?.finished ?? 0, className: 'dt-right', render: (v, t, r) => (t === 'display' ? `${v}${r.online?.ongoing ? ` <span class="muted">+${r.online.ongoing} on</span>` : ''}` : v) },
         { title: 'Created', data: (r) => r.online?.created ?? 0, className: 'dt-right' },

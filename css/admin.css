@@ -71,3 +71,6 @@ table.settings-table td { padding: 8px; border-bottom: 1px solid var(--border); 
 .server-log .lvl-error { color: #c62828; }
 .server-log .lvl-warn { color: #b8661a; }
 a.btn-like[hidden] { display: none; }
+
+/* Users: long display names (up to 40 characters) wrap instead of widening the table. */
+#users-table td.u-name { min-width: 8em; max-width: 14em; overflow-wrap: anywhere; }

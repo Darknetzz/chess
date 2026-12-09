@@ -51,13 +51,14 @@ function password_field(array $in): string
 if (method() === 'GET') {
     switch ($action) {
         case 'users':
-            $rows = $pdo->query('SELECT u.id, u.username, CASE WHEN json_valid(u.settings) THEN json_extract(u.settings, \'$.playerName\') END AS display_name, u.created_at, u.api_key_hash IS NOT NULL AS api_key, u.avatar IS NOT NULL AS has_avatar, u.avatar_v,
+            $rows = $pdo->query('SELECT u.id, u.username, CASE WHEN json_valid(u.settings) THEN json_extract(u.settings, \'$.playerName\') END AS display_name, u.created_at, u.last_seen, u.api_key_hash IS NOT NULL AS api_key, u.avatar IS NOT NULL AS has_avatar, u.avatar_v,
                 u.is_admin, u.is_bot, u.banned_at, u.ban_reason,
                 (SELECT COUNT(*) FROM games g WHERE g.user_id = u.id) AS saved_games, (SELECT MAX(updated_at) FROM games g WHERE g.user_id = u.id) AS last_saved
                 FROM users u ORDER BY u.created_at DESC')->fetchAll();
             respond(['admin' => $admin, 'users' => array_map(fn($r) => [
                 'id' => (int)$r['id'], 'username' => $r['username'],
-                'name' => is_string($r['display_name']) && trim($r['display_name']) !== '' ? trim($r['display_name']) : null, 'created_at' => (int)$r['created_at'], 'api_key' => (bool)$r['api_key'],
+                'name' => is_string($r['display_name']) && trim($r['display_name']) !== '' ? trim($r['display_name']) : null, 'created_at' => (int)$r['created_at'],
+                'last_seen' => $r['last_seen'] === null ? null : (int)$r['last_seen'], 'api_key' => (bool)$r['api_key'],
                 'avatar' => $r['has_avatar'] ? (int)$r['avatar_v'] : 0, 'saved_games' => (int)$r['saved_games'],
                 'last_saved' => $r['last_saved'] === null ? null : (int)$r['last_saved'],
                 'admin' => in_array(strtolower($r['username']), admin_users(), true) ? 'env' : ((int)$r['is_admin'] === 1 ? 'granted' : null),
