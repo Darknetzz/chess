@@ -115,9 +115,14 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
   function renderRecent(data) {
     if (!data) return $('#menu-recent').html('<p>Not available right now.</p>');
     if (!data.games.length) return $('#menu-recent').html('<p class="muted">No finished games yet.</p>');
+    const me = api.user?.username.toLowerCase();
     $('#menu-recent').html(data.games.map((g) => {
       const res = g.result === '1-0' ? '1–0' : g.result === '0-1' ? '0–1' : g.result === '1/2-1/2' ? '½–½' : '*';
-      return `<div class="game-row">
+      // Tint the row as a win or loss for the logged-in player; others' games and draws stay plain.
+      const mine = me && (['white', 'black'].find((s) => g.players[s].user?.toLowerCase() === me));
+      const won = mine && (g.result === '1-0' ? 'white' : g.result === '0-1' ? 'black' : null);
+      const cls = !mine || !won ? '' : won === mine ? ' won' : ' lost';
+      return `<div class="game-row${cls}">
         <div class="game-info"><div class="game-players">${vs(g)}<span class="badge r${esc(g.result.replace(/\D/g, ''))}">${res}</span></div>
           <div class="game-sub muted">${esc(endText(g.status, g.reason))}${casual(g)} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
         <div class="game-actions"><a class="btn" href="${esc(gameLink(g.game_id))}">View</a></div>

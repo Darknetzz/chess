@@ -453,6 +453,8 @@ dialog .group { margin-bottom: 8px; }
 .game-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 .game-row:last-child { border-bottom: 0; }
 .game-row.current { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.game-row.won { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.game-row.lost { background: color-mix(in srgb, #b33a3a 14%, transparent); }
 .game-info { flex: 1; min-width: 0; }
 .game-players { font-weight: 600; overflow-wrap: anywhere; }
 .game-sub { font-size: 12px; }
