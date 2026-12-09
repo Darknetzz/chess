@@ -348,7 +348,8 @@ const q = {
   user: { w: db.prepare('UPDATE games SET white_user = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_user = ? WHERE id = ?') },
   token: { w: db.prepare('UPDATE games SET white_hash = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_hash = ? WHERE id = ?') },
   // Finished games of an account, newest first (profile stats). Aborted games and games against oneself don't count.
-  byUser: db.prepare(`SELECT id, created_at, last_move_at, status, reason, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated
+  byUser: db.prepare(`SELECT id, created_at, last_move_at, status, reason, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated,
+    analysis, eval_bar, start_fen, voided
     FROM games WHERE (white_user = :user OR black_user = :user) AND status NOT IN ('ongoing', 'aborted')
     AND voided = 0 AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user) ORDER BY created_at DESC`),
   // Rated games (leaderboard), oldest first: ranked, decisive or drawn, an account on at least one side, not against oneself, no Stockfish help.
@@ -623,6 +624,7 @@ function state(g) {
     analysis: r.analysis === 1,
     voided: r.voided === 1, // set aside by an admin: no rating, stats or recent results
     rated: r.rated === 1, // ranked: counts toward Elo (when both sides are accounts, or an account vs Stockfish)
+    unrated: unrated(r), // why it doesn't (or, while on, wouldn't yet) count: see unrated(); null = counts
     rules_changeable: r.agent === 1,
     agent: r.agent === 1, // created by an MCP agent: a finished game (not on time/abort) can be reopened by a takeback request
     server_now: Date.now(),
@@ -951,14 +953,15 @@ function stats(user) {
     const kind = r.engine_side === opp || r.client_engine_side === opp ? 'stockfish' : oppUser ? 'players' : 'others';
     const res = r.result === '1/2-1/2' ? 'draws' : (r.result === '1-0') === (me === 'w') ? 'wins' : 'losses';
     // Ranked = counted on a ladder (see ratings()): a ranked game against Stockfish or another account.
-    const ranked = r.rated === 1 && kind !== 'others';
+    const why = unrated(r);
+    const ranked = !why;
     for (const k of ['total', ranked ? 'ranked' : 'casual', kind, SIDE[me]]) {
       out[k].games++;
       out[k][res]++;
     }
     if (out.recent.length < 10) {
       out.recent.push({
-        game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, reason: r.reason, result: r.result, kind, rated: ranked,
+        game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, reason: r.reason, result: r.result, kind, rated: ranked, unrated: why,
         opponent: { name: r[`${SIDE[opp]}_name`] || null, user: oppUser || null },
       });
     }
@@ -1056,6 +1059,23 @@ function leaderboard(kind, limit) {
   return { kind, total: r[kind].length, start: ELO_START, players: r[kind].slice(0, n) };
 }
 
+/**
+ * Why a game does not count toward a rating, or null when it does (for an ongoing game: would, with the accounts bound
+ * so far). Mirrors q.rated and ratings(): 'voided', 'assisted' (Stockfish help), 'custom' (custom start), 'casual'
+ * (chosen), 'self' (the same account on both sides), 'guest' (a side that is neither an account nor Stockfish:
+ * a guest, bot or agent; with both sides unbound too).
+ */
+function unrated(r) {
+  if (r.voided === 1) return 'voided';
+  if (r.analysis === 1 || r.eval_bar === 1) return 'assisted';
+  if (r.start_fen != null) return 'custom';
+  if (r.rated !== 1) return 'casual';
+  if (same(r.white_user, r.black_user)) return 'self';
+  const engine = r.engine_side || r.client_engine_side;
+  const ok = (c) => !!r[`${SIDE[c]}_user`] || engine === c;
+  return ok('w') && ok('b') && (r.white_user || r.black_user) ? null : 'guest';
+}
+
 /** A game in a few fields, for lists (menu: live, recent, your games). */
 function brief(row, chess = null) {
   const ply = chess ? chess.history().length : row.moves ? row.moves.split(' ').length : 0;
@@ -1074,6 +1094,7 @@ function brief(row, chess = null) {
     clock: isClock(row) ? { initial_ms: row.clock_ms, increment_ms: row.increment_ms } : null,
     move_time_ms: row.move_time_ms,
     rated: row.rated === 1,
+    unrated: unrated(row),
     created_at: row.created_at,
     last_move_at: row.last_move_at,
   };

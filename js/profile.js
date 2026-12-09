@@ -4,7 +4,7 @@
 import { api } from './api.js';
 import { botApi } from './botgame.js';
 import { avatarHtml, playerHtml, noteAvatar, kindOfName } from './avatar.js';
-import { esc, endText, USERNAME_RE } from './util.js';
+import { esc, endText, ratedText, USERNAME_RE } from './util.js';
 
 const PX = 192; // stored picture size
 const MAX_BYTES = 60_000; // the server takes up to 64 KiB
@@ -97,7 +97,7 @@ export function initProfile({ onAvatarChange }) {
       <thead><tr><th></th><th>Games</th><th>Won</th><th>Drawn</th><th>Lost</th><th title="Wins plus half the draws">Score</th></tr></thead>
       <tbody>${ROWS.filter(([k]) => s[k]).map(([k, label]) => `<tr${k === 'total' ? ' class="total"' : ''}><th>${label}</th><td>${s[k].games}</td><td>${s[k].wins}</td><td>${s[k].draws}</td><td>${s[k].losses}</td><td>${pct(s[k])}</td></tr>`).join('')}</tbody>
     </table>
-    <p class="muted profile-note">Online games played while logged in. Ranked = counted toward the rating; casual = everything else (casual by choice, Stockfish help, custom start, vs guests or bots). Aborted games don't count.</p>`);
+    <p class="muted profile-note">Online games played while logged in. Ranked = counted toward the rating; casual = everything else (casual by choice, Stockfish help, custom start, and ranked games against a guest or bot, shown as unrated). Aborted games don't count.</p>`);
     $('#profile-recent-title').prop('hidden', !s.recent.length);
     $('#profile-recent').html(s.recent.map((g) => {
       const o = g.opponent;
@@ -107,7 +107,7 @@ export function initProfile({ onAvatarChange }) {
       return `<div class="game-row${cls}">
         <div class="game-info"><div class="game-players"><span class="badge o-${esc(g.outcome)}">${OUTCOME[g.outcome] || esc(g.outcome)}</span>
           <span class="muted">as ${esc(g.color)} vs</span> ${playerHtml(opp)}</div>
-          <div class="game-sub muted">${esc(date)} · ${esc(endText(g.status, g.reason))}${g.rated ? ' · Ranked' : ' · Casual'}</div></div>
+          <div class="game-sub muted">${esc(date)} · ${esc(endText(g.status, g.reason))} · ${esc(ratedText(g))}</div></div>
         <div class="game-actions"><a class="btn" href="?game=${encodeURIComponent(g.game_id)}">View</a></div>
       </div>`;
     }).join(''));

@@ -4,7 +4,7 @@
 import { api } from './api.js';
 import { botApi, netStore, gameLink } from './botgame.js';
 import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
-import { esc, endText } from './util.js';
+import { esc, endText, ratedText } from './util.js';
 import { setButton } from './icons.js';
 
 const LADDERS = [
@@ -65,8 +65,11 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
       <div class="me-ratings">${cells}</div>`);
   }
 
-  /** " · Casual" for games that are not ranked (ranked is the default, so it goes unsaid). */
-  const casual = (g) => (g.rated === false ? ' · Casual' : '');
+  /** " · Casual", " · Unrated (guest)"… for games that don't count (ranked is the default, so it goes unsaid). */
+  const casual = (g) => {
+    const t = ratedText(g);
+    return t === 'Ranked' ? '' : ` · ${esc(t)}`;
+  };
 
   function renderMine(games, local) {
     games = games || [];

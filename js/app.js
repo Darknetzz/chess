@@ -19,7 +19,7 @@ import { enhanceSelect } from './preview-select.js';
 import { initProfile } from './profile.js';
 import { initMenu } from './menu.js';
 import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
-import { esc, endText, USERNAME_RE } from './util.js';
+import { esc, endText, ratedText, USERNAME_RE } from './util.js';
 
 hydrateIcons();
 
@@ -1605,7 +1605,7 @@ function renderNet() {
   setHtml('#net-players', rows.join(''));
   if (s) {
     const time = s.clock ? `${tcLabel(s.clock)} clock` : `${fmtLeft(s.move_time_ms)} per move`;
-    $('#net-rules').text(`${s.rated === false ? 'Casual' : 'Ranked'} · ${time} · premoves ${s.premoves === false ? 'off' : 'allowed'} · eval bar ${s.eval_bar ? 'allowed' : 'off'}${remote.analysis || s.analysis ? ' · analysis allowed' : ''}${s.source ? ` · started from ${s.source}` : ''}`);
+    $('#net-rules').text(`${ratedText(s)} · ${time} · premoves ${s.premoves === false ? 'off' : 'allowed'} · eval bar ${s.eval_bar ? 'allowed' : 'off'}${remote.analysis || s.analysis ? ' · analysis allowed' : ''}${s.source ? ` · started from ${s.source}` : ''}`);
   }
   const over = !!s && s.status !== 'ongoing';
   const other = remote.side ? COLOR_NAME[opposite(remote.side)] : '';

@@ -105,6 +105,24 @@ test('voiding a game undoes its rating change and hides it from stats; restoring
   assert.equal((await rest('/stats?user=bob')).data.total.wins, 1);
 });
 
+test('"unrated" says why a game does not count: a guest side until it logs in, casual by choice', async () => {
+  const { data: g } = await rest('', { method: 'POST', body: { me: 'white' }, user: 'alice' });
+  assert.equal((await rest(`/${g.game_id}`)).data.unrated, 'guest');
+  const c = await rest(`/${g.game_id}/claim`, { method: 'POST', body: { token: g.black_token }, user: 'bob' });
+  assert.equal(c.data.unrated, null);
+  const { data: casual } = await rest('', { method: 'POST', body: { me: 'white', rated: false }, user: 'alice' });
+  assert.equal(casual.unrated, 'casual');
+
+  // A finished ranked game against a guest: unrated in the profile and the recent results.
+  const { data: v } = await rest('', { method: 'POST', body: { me: 'white' }, user: 'alice' });
+  for (const [move, token] of [['f2f3', v.white_token], ['e7e5', v.black_token], ['g2g4', v.white_token], ['d8h4', v.black_token]]) {
+    await rest(`/${v.game_id}/move`, { method: 'POST', body: { token, move } });
+  }
+  const recent = (await rest('/stats?user=alice')).data.recent.find((x) => x.game_id === v.game_id);
+  assert.deepEqual([recent.rated, recent.unrated], [false, 'guest']);
+  assert.equal((await rest('/recent')).data.games.find((x) => x.game_id === v.game_id).unrated, 'guest');
+});
+
 test('abort ends an ongoing game at any point; delete removes finished games only', async () => {
   const { data: g } = await rest('', { method: 'POST', body: {} });
   await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.white_token, move: 'e2e4' } });

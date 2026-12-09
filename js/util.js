@@ -7,6 +7,26 @@ export const USERNAME_RE = /^[A-Za-z0-9_-]{3,24}$/;
 
 const DRAW_TEXT = { threefold: 'threefold repetition', fifty_move: '50-move rule', insufficient_material: 'insufficient material', agreement: 'agreement' };
 
+const UNRATED = {
+  guest: 'Unrated (guest)',
+  self: 'Unrated (vs yourself)',
+  assisted: 'Casual (Stockfish help)',
+  custom: 'Casual (custom start)',
+  casual: 'Casual',
+  voided: 'Voided',
+};
+
+/**
+ * Whether an online game counts toward a rating, from the server's "unrated" reason (null = it does): "Ranked",
+ * "Casual", "Unrated (guest)" (ranked, but a side was not logged in)… Older servers only send "rated".
+ */
+export function ratedText(g) {
+  if (g.unrated === undefined) return g.rated === false ? 'Casual' : 'Ranked';
+  // While on, a side may still log in (and be bound to its account).
+  if (g.unrated === 'guest' && g.status === 'ongoing') return 'Ranked (counts once both players are logged in)';
+  return g.unrated ? UNRATED[g.unrated] || 'Unrated' : 'Ranked';
+}
+
 /** How an online game ended, from the server's status + reason: "Checkmate", "Black resigned", "White ran out of time", "Draw by agreement"… */
 export function endText(status, reason) {
   const who = reason?.startsWith('black') ? 'Black' : 'White';
