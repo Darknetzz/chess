@@ -80,8 +80,10 @@ export async function fileToAvatar(file) {
 /**
  * @param {object} opts
  *   onAvatarChange()  -> your own picture changed (re-render the places that show it)
+ *   canEdit(user)     -> show the Edit button (admins: any account; everyone: their own)
+ *   onEdit(user)      -> Edit was pressed
  */
-export function initProfile({ onAvatarChange }) {
+export function initProfile({ onAvatarChange, canEdit = () => false, onEdit }) {
   const $modal = $('#profile-modal');
   let shown = null; // username on display
   let busy = false;
@@ -94,6 +96,7 @@ export function initProfile({ onAvatarChange }) {
     $('#profile-name').html(`${esc(p.username)}${p.bot ? ' <span class="badge bot-badge" title="Bot account: a program plays it">Bot</span>' : ''}`);
     $('#profile-since').text(p.createdAt ? `Member since ${new Date(p.createdAt * 1000).toLocaleDateString([], { dateStyle: 'medium' })}` : '');
     $('#profile-edit').prop('hidden', !mine());
+    $('#profile-account-edit').prop('hidden', !onEdit || !canEdit(p.username));
     $('#profile-remove').prop('disabled', !p.avatar);
   }
 
@@ -259,6 +262,7 @@ export function initProfile({ onAvatarChange }) {
   });
   $('#profile-remove').on('click', () => change(() => api.removeAvatar(), 'Removing…'));
   $('#profile-close').on('click', () => $modal[0].close());
+  $('#profile-account-edit').on('click', () => shown && onEdit?.(shown));
   $modal.on('close', () => {
     shown = null;
     endCrop();
@@ -275,5 +279,8 @@ export function initProfile({ onAvatarChange }) {
     open(e.currentTarget.dataset.user);
   });
 
-  return { open };
+  /** Show the account on display again (after it was edited). */
+  const refresh = () => shown && $modal[0].open && open(shown);
+
+  return { open, refresh };
 }

@@ -81,11 +81,13 @@ if (method() === 'GET') {
             if ($before > 0) $st->bindValue(':before', $before, PDO::PARAM_INT);
             $st->execute();
             respond(['entries' => array_map(fn($r) => ['id' => (int)$r['id'], 'ts' => (int)$r['ts']] + $r, $st->fetchAll())]);
-        // ?id=: one account for the Edit dialog (display name, picture, bot flag, API keys).
+        // One account for the Edit dialog (display name, picture, bot flag, API keys).
         case 'user':
-            $id = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
-            if ($id === false) fail(400, 'Invalid id');
-            $st = $pdo->prepare('SELECT id, username, settings, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE id = ?');
+            // ?id=<id> or ?u=<username>
+            $byName = isset($_GET['u']);
+            $id = $byName ? (string)$_GET['u'] : filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
+            if ($id === false || ($byName && !preg_match(USERNAME_RE, $id))) fail(400, 'Invalid id');
+            $st = $pdo->prepare('SELECT id, username, settings, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE ' . ($byName ? 'username' : 'id') . ' = ?');
             $st->execute([$id]);
             $r = $st->fetch() ?: fail(404, 'No such user');
             respond(user_view($r));
@@ -179,15 +181,7 @@ switch ($action) {
     case 'name':
         $u = target($in, $uid);
         $name = display_name($in['name'] ?? null);
-        $pdo->exec('BEGIN IMMEDIATE');
-        $st = $pdo->prepare('SELECT settings FROM users WHERE id = ?');
-        $st->execute([$u['id']]);
-        $settings = json_decode((string)$st->fetchColumn(), true);
-        if (!is_array($settings)) $settings = [];
-        if ($name === '') unset($settings['playerName']);
-        else $settings['playerName'] = $name;
-        $pdo->prepare('UPDATE users SET settings = ? WHERE id = ?')->execute([json_encode((object)$settings), $u['id']]);
-        $pdo->exec('COMMIT');
+        display_name_set((int)$u['id'], $name);
         audit($admin, 'user.name', $u['username'], $name === '' ? '(cleared)' : $name);
         respond(['ok' => true, 'name' => $name === '' ? null : $name]);
 

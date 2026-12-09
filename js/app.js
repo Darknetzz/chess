@@ -17,6 +17,7 @@ import { engineModeSelect, modeOf } from './engine-mode.js';
 import { confirmDialog, alertDialog } from './dialog.js';
 import { enhanceSelect } from './preview-select.js';
 import { initProfile } from './profile.js';
+import { initAccountEdit } from './account-edit.js';
 import { initMenu } from './menu.js';
 import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
 import { esc, endText, ratedText, USERNAME_RE } from './util.js';
@@ -1065,11 +1066,46 @@ const account = initAccount({
   },
 });
 
+/** Your own picture or name changed: re-render the places that show them. */
+function accountShown() {
+  account.render();
+  update();
+  if (remote) renderNet();
+}
+
+// Edit on your own profile card: display name, password, picture, bot account, API keys.
+const selfEdit = initAccountEdit({
+  load: async () => ({
+    username: api.user.username, name: state.settings.playerName || null, avatar: api.user.avatar, bot: !!api.user.bot,
+    keys: (await api.listApiKeys()).keys,
+  }),
+  name: (u, name) => api.setName(name),
+  password: (u, password, current) => api.changePassword(current, password),
+  avatar: (u, b64) => (b64 === null ? api.removeAvatar() : api.setAvatar(b64)),
+  bot: (u, on) => api.setBot(on),
+  keyCreate: (u, label) => api.createApiKey(label),
+  keyRotate: (u, id) => api.rotateApiKey(id),
+  keyRevoke: (u, id) => api.revokeApiKey(id),
+}, {
+  self: true,
+  onChange(what, u) {
+    if (!api.user) return;
+    if (what === 'name') changeSettings({ playerName: u.name || '' });
+    if (what === 'avatar') api.user.avatar = u.avatar;
+    if (what === 'bot') api.user.bot = u.bot;
+    if (what === 'keys') api.user.apiKeys = u.keys.length;
+    if (what === 'avatar' || what === 'bot') accountShown();
+  },
+  onClose: (changed) => changed && profile.refresh(),
+});
+
 const profile = initProfile({
-  onAvatarChange() {
-    account.render();
-    update();
-    if (remote) renderNet();
+  onAvatarChange: accountShown,
+  // Your own profile: the Edit dialog here. Admins: any account, on the admin page.
+  canEdit: (user) => !!api.user && (api.user.admin || api.user.username.toLowerCase() === user.toLowerCase()),
+  onEdit(user) {
+    if (api.user.username.toLowerCase() === user.toLowerCase()) selfEdit.open().catch((err) => alertDialog(err.message || String(err)));
+    else location.href = `admin.html?edit=${encodeURIComponent(user)}`;
   },
 });
 

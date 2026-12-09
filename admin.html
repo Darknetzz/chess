@@ -172,48 +172,6 @@
     </form>
   </dialog>
 
-  <!-- Edit an account: display name, password, picture, bot flag, API keys (js/admin.js). -->
-  <dialog id="edit-modal" class="edit-dialog">
-    <div class="edit-head"><span id="edit-avatar"></span><h2>Edit <span id="edit-user"></span></h2></div>
-    <section>
-      <h3>Display name</h3>
-      <form id="edit-name-form" class="edit-row">
-        <input id="edit-name" data-bwignore data-1p-ignore data-lpignore="true" maxlength="40" autocomplete="off" aria-label="Display name">
-        <button type="submit"><i data-icon="check"></i><span class="lbl">Save</span></button>
-      </form>
-      <p class="hint-text">Shown next to their colour in online games they start or join from now on. Empty: the username.</p>
-    </section>
-    <section>
-      <h3>Password</h3>
-      <form id="edit-pw-form" class="edit-row">
-        <input type="password" id="edit-pw" data-bwignore data-1p-ignore data-lpignore="true" minlength="8" maxlength="1024" autocomplete="new-password" placeholder="New password, at least 8 characters" required aria-label="New password">
-        <button type="submit"><i data-icon="key-round"></i><span class="lbl">Set password</span></button>
-      </form>
-      <p class="hint-text">Logs the account out everywhere.</p>
-    </section>
-    <section>
-      <h3>Profile picture</h3>
-      <div class="edit-row">
-        <button type="button" id="edit-upload"><i data-icon="upload"></i><span class="lbl">Upload new</span></button>
-        <button type="button" id="edit-avatar-clear"><i data-icon="image-off"></i><span class="lbl">Remove</span></button>
-        <input type="file" id="edit-file" accept="image/*" hidden>
-      </div>
-      <p class="hint-text">The middle square of the picture is used.</p>
-    </section>
-    <section>
-      <h3>Bot account</h3>
-      <label class="check"><input type="checkbox" id="edit-bot"> A program plays this account with an API key; its games are rated on the Bots ladder from its next game.</label>
-    </section>
-    <section>
-      <h3>API keys</h3>
-      <div id="edit-keys"></div>
-    </section>
-    <p id="edit-msg" class="edit-msg"></p>
-    <div class="buttons one">
-      <button type="button" id="edit-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
-    </div>
-  </dialog>
-
   <dialog id="token-modal" class="apikey-dialog">
     <h2 id="token-title">New token</h2>
     <p id="token-help">The old token of this side stops working. Open the link to play that side, or hand the token to a bot.</p>
@@ -237,6 +195,7 @@
           <input type="file" id="profile-file" accept="image/*" hidden>
         </div>
       </div>
+      <button type="button" id="profile-account-edit" class="profile-account-edit" title="Edit the account: name, password, picture, bot, API keys" hidden><i data-icon="user-pen"></i><span class="lbl">Edit</span></button>
     </div>
     <div class="profile-crop" id="profile-crop" hidden>
       <canvas id="crop-canvas" width="480" height="480" tabindex="0" aria-label="Picture cut-out: drag or use the arrow keys to move it"></canvas>

@@ -5,9 +5,8 @@ import { esc, endText } from './util.js';
 import { confirmDialog, alertDialog } from './dialog.js';
 import { initNav } from './nav.js';
 import { api } from './api.js';
-import { initProfile, fileToAvatar } from './profile.js';
-import { initApiKeys } from './apikeys.js';
-import { avatarHtml, noteAvatar } from './avatar.js';
+import { initProfile } from './profile.js';
+import { initAccountEdit } from './account-edit.js';
 
 const API = new URL('../api/', import.meta.url);
 const ROOT = new URL('../', import.meta.url);
@@ -369,98 +368,32 @@ $('#create-form').on('submit', async (e) => {
     $('#create-error').text(err.message);
   }
 });
-// ---------- edit dialog: display name, password, picture, bot account, API keys ----------
-let editing = null; // account in the Edit dialog
-let editChanged = false; // reload the Users table when it closes
-const editMsg = (text, bad = false) => $('#edit-msg').text(text).toggleClass('bad', bad);
-const editKeys = initApiKeys(document.getElementById('edit-keys'), {
-  create: (label) => php('key_create', { method: 'POST', body: { id: editing.id, label } }),
-  rotate: (keyId) => php('key_rotate', { method: 'POST', body: { id: editing.id, key_id: keyId } }),
-  revoke: (keyId) => php('key_revoke', { method: 'POST', body: { id: editing.id, key_id: keyId } }),
-}, { onChange: () => (editChanged = true) });
-
-function renderEditHead() {
-  noteAvatar(editing.username, editing.avatar);
-  $('#edit-avatar').html(avatarHtml({ name: editing.username, user: editing.username }, 'lg', false));
-  $('#edit-avatar-clear').prop('disabled', !editing.avatar);
-}
-
-async function openEdit(id) {
-  let u;
-  try {
-    u = await php(`user&id=${id}`);
-  } catch (e) {
-    return fail(e);
-  }
-  editing = u;
-  editChanged = false;
-  editKeys.load(u.keys);
-  $('#edit-user').text(u.username);
-  $('#edit-name').val(u.name || '').attr('placeholder', u.username);
-  $('#edit-pw').val('');
-  $('#edit-bot').prop('checked', u.bot);
-  editMsg('');
-  renderEditHead();
-  document.getElementById('edit-modal').showModal();
-}
-
-/** One change of the account: runs work, reports in the dialog, and marks the table for a reload. */
-async function editDo(work, done) {
-  editMsg('Saving…');
-  try {
-    await work();
-    editChanged = true;
-    editMsg(done);
-    return true;
-  } catch (err) {
-    editMsg(err.message, true);
-    return false;
-  }
-}
-
-$('#edit-name-form').on('submit', async (e) => {
-  e.preventDefault();
-  let name = null;
-  if (await editDo(async () => ({ name } = await php('name', { method: 'POST', body: { id: editing.id, name: $('#edit-name').val() } })), 'Display name saved.')) {
-    $('#edit-name').val(name || '');
-  }
+// ---------- edit dialog: display name, password, picture, bot account, API keys (js/account-edit.js) ----------
+const post = (a, body) => php(a, { method: 'POST', body });
+const editor = initAccountEdit({
+  load: (ref) => php(`user&${typeof ref === 'number' ? 'id' : 'u'}=${encodeURIComponent(ref)}`),
+  name: (u, name) => post('name', { id: u.id, name }),
+  password: (u, password) => post('password', { id: u.id, password }),
+  avatar: (u, avatar) => post('avatar', avatar === null ? { id: u.id } : { id: u.id, avatar }),
+  bot: (u, bot) => post('bot', { id: u.id, bot }),
+  keyCreate: (u, label) => post('key_create', { id: u.id, label }),
+  keyRotate: (u, keyId) => post('key_rotate', { id: u.id, key_id: keyId }),
+  keyRevoke: (u, keyId) => post('key_revoke', { id: u.id, key_id: keyId }),
+}, {
+  onChange(what, u) {
+    if (u.username.toLowerCase() === me && what === 'avatar') {
+      api.user.avatar = u.avatar;
+      nav.render(api.user);
+    }
+  },
+  onClose(changed) {
+    if (!changed) return;
+    if (loaded.has('users')) loaders.users();
+    profile.refresh();
+  },
 });
-$('#edit-pw-form').on('submit', async (e) => {
-  e.preventDefault();
-  if (await editDo(() => php('password', { method: 'POST', body: { id: editing.id, password: $('#edit-pw').val() } }), 'Password set; the account is logged out everywhere.')) {
-    $('#edit-pw').val('');
-  }
-});
-$('#edit-upload').on('click', () => $('#edit-file').trigger('click'));
-$('#edit-file').on('change', async (e) => {
-  const file = e.target.files?.[0];
-  e.target.value = '';
-  if (!file) return;
-  await editDo(async () => {
-    const r = await php('avatar', { method: 'POST', body: { id: editing.id, avatar: await fileToAvatar(file) } });
-    editing.avatar = r.avatar;
-    renderEditHead();
-  }, 'Picture saved.');
-});
-$('#edit-avatar-clear').on('click', async () => {
-  if (!(await confirmDialog(`Remove ${editing.username}'s picture?`, { ok: 'Remove' }))) return;
-  await editDo(async () => {
-    const r = await php('avatar', { method: 'POST', body: { id: editing.id } });
-    editing.avatar = r.avatar;
-    renderEditHead();
-  }, 'Picture removed.');
-});
-$('#edit-bot').on('change', async (e) => {
-  const on = e.currentTarget.checked;
-  const ok = await editDo(() => php('bot', { method: 'POST', body: { id: editing.id, bot: on } }),
-    on ? 'Marked as a bot account: rated on the Bots ladder from its next game.' : 'No longer a bot account: rated with people from its next game.');
-  if (!ok) e.currentTarget.checked = !on;
-});
-$('#edit-close').on('click', () => document.getElementById('edit-modal').close());
-$('#edit-modal').on('close', () => {
-  editing = null;
-  if (editChanged) loaders.users();
-});
+/** id (Users table) or username (profile card, ?edit=). */
+const openEdit = (ref) => editor.open(ref).catch(fail);
 
 // ---------- settings ----------
 function renderSettings(s) {
@@ -598,7 +531,11 @@ function debounce(fn, ms) {
 // ---------- start ----------
 hydrateIcons();
 // Profile cards open here, over the admin page (any [data-user] element, and Profile in the account menu).
-const profile = initProfile({ onAvatarChange: () => nav.render(api.user) });
+const profile = initProfile({
+  onAvatarChange: () => nav.render(api.user),
+  canEdit: () => true, // this page is for admins only
+  onEdit: (user) => openEdit(user),
+});
 // Shared navbar: Play / Stats / Settings are links into the main page; logging out goes back there.
 const nav = initNav({
   onProfile: (u) => profile.open(u),
@@ -626,6 +563,12 @@ const nav = initNav({
   }
   me = user.username.toLowerCase();
   $('#admin-app').prop('hidden', false);
+  // ?edit=<username>: from Edit on a profile card on the main page.
+  const edit = new URLSearchParams(location.search).get('edit');
   const start = location.hash.slice(1);
-  showTab(loaders[start] ? start : 'overview');
+  showTab(edit ? 'users' : loaders[start] ? start : 'overview');
+  if (edit) {
+    history.replaceState(null, '', `${location.pathname}#users`);
+    openEdit(edit);
+  }
 })();

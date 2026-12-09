@@ -765,3 +765,19 @@ body.menu-open { overflow: hidden; }
 .apikeys-add input { flex: 1; min-width: 0; }
 .apikeys-add button { flex: none; }
 .apikeys-error:empty { display: none; }
+
+/* Edit dialog: one section per setting of the account (js/account-edit.js). */
+dialog.edit-dialog { width: min(560px, 94vw); }
+.edit-dialog .edit-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.edit-dialog .edit-head h2 { margin: 0; }
+.edit-dialog section { padding: 10px 0; border-top: 1px solid var(--border); }
+.edit-dialog h3 { margin: 0 0 6px; font-size: 14px; }
+.edit-dialog .hint-text { margin: 6px 0 0; }
+.edit-dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.profile-head .profile-account-edit { margin-left: auto; align-self: flex-start; padding: 4px 10px; font-size: 13px; }
+.profile-head .profile-account-edit[hidden] { display: none; }
+.edit-dialog .edit-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.edit-dialog .edit-row input { flex: 1; min-width: 12em; }
+.edit-dialog .edit-col { display: flex; flex-direction: column; gap: 6px; }
+.edit-dialog .edit-msg { min-height: 1.4em; margin: 6px 0; font-size: 13px; }
+.edit-dialog .edit-msg.bad { color: #b33a3a; }

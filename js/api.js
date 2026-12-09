@@ -53,6 +53,8 @@ export const api = {
   },
 
   saveSettings: (s) => api.req('settings.php', { method: 'PUT', body: s }),
+  setName: (name) => api.req('auth.php?a=name', { method: 'POST', body: { name } }),
+  changePassword: (current, password) => api.req('auth.php?a=password', { method: 'POST', body: { current, password } }),
   listApiKeys: () => api.req('auth.php?a=apikeys'),
   createApiKey: (label) => api.req('auth.php?a=apikey', { method: 'POST', body: { label } }),
   rotateApiKey: (id) => api.req('auth.php?a=apikey_rotate', { method: 'POST', body: { key_id: id } }),

@@ -447,6 +447,22 @@ function avatar_store(int $uid, $b64): void
     $st->execute();
 }
 
+/** Set the display name (settings.playerName; '' removes it) without touching the other settings. Returns the stored name or null. */
+function display_name_set(int $uid, string $name): ?string
+{
+    $pdo = db();
+    $pdo->exec('BEGIN IMMEDIATE');
+    $st = $pdo->prepare('SELECT settings FROM users WHERE id = ?');
+    $st->execute([$uid]);
+    $settings = json_decode((string)$st->fetchColumn(), true);
+    if (!is_array($settings)) $settings = [];
+    if ($name === '') unset($settings['playerName']);
+    else $settings['playerName'] = $name;
+    $pdo->prepare('UPDATE users SET settings = ? WHERE id = ?')->execute([json_encode((object)$settings), $uid]);
+    $pdo->exec('COMMIT');
+    return $name === '' ? null : $name;
+}
+
 function avatar_clear(int $uid): void
 {
     db()->prepare('UPDATE users SET avatar = NULL, avatar_type = NULL, avatar_v = avatar_v + 1 WHERE id = ?')->execute([$uid]);

@@ -101,6 +101,35 @@ switch ($action) {
         [$key] = api_key_rotate($uid, key_id($in));
         respond(['key' => $key, 'keys' => api_keys($uid)]);
 
+    // {name}: your display name (settings.playerName, up to 40 characters; '' = your username).
+    case 'name':
+        $uid = require_user();
+        respond(['name' => display_name_set($uid, display_name($in['name'] ?? null))]);
+
+    // {current, password}: change your password. Other sessions are logged out; this one stays.
+    case 'password':
+        $uid = require_user();
+        $current = $in['current'] ?? null;
+        $pw = $in['password'] ?? null;
+        if (!is_string($pw) || strlen($pw) < 8 || strlen($pw) > 1024) fail(400, 'Password must be at least 8 characters');
+        if (!is_string($current)) fail(400, 'Enter your current password');
+        $pdo = db();
+        $key = 'pw|' . $uid;
+        $pdo->prepare('DELETE FROM login_attempts WHERE ts < ?')->execute([time() - FAIL_WINDOW]);
+        $st = $pdo->prepare('SELECT COUNT(*) FROM login_attempts WHERE key = ?');
+        $st->execute([$key]);
+        if ((int)$st->fetchColumn() >= MAX_FAILS) fail(429, 'Too many failed attempts, try again later');
+        $st = $pdo->prepare('SELECT pass_hash FROM users WHERE id = ?');
+        $st->execute([$uid]);
+        if (!password_verify($current, (string)$st->fetchColumn())) {
+            $pdo->prepare('INSERT INTO login_attempts (key, ts) VALUES (?, ?)')->execute([$key, time()]);
+            fail(403, 'Current password is wrong');
+        }
+        $pdo->prepare('DELETE FROM login_attempts WHERE key = ?')->execute([$key]);
+        $pdo->prepare('UPDATE users SET pass_hash = ?, sess_v = sess_v + 1 WHERE id = ?')->execute([hash_password($pw), $uid]);
+        login_session($uid);
+        respond(['ok' => true]);
+
     // {bot: bool}: this account is a bot (a program plays it with the API key): its games are rated on the bots ladder.
     case 'bot':
         $uid = require_user();
