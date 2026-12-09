@@ -20,6 +20,7 @@ body.admin { min-height: 100vh; }
 .ov-card span { font-size: 12px; color: var(--muted); }
 table.kv { border-collapse: collapse; font-size: 14px; }
 table.kv th { text-align: left; font-weight: normal; color: var(--muted); padding: 3px 16px 3px 0; }
+table.kv td { padding: 3px 16px 3px 0; vertical-align: top; }
 
 .admin-settings { display: flex; flex-direction: column; gap: 6px; max-width: 560px; margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; }
 .admin-settings legend { font-weight: 600; }
@@ -59,3 +60,14 @@ table.dataTable.display > tbody > tr:hover > * { box-shadow: inset 0 0 0 9999px 
 table.dataTable.display > tbody > tr:nth-child(odd) > * { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--text) 3%, transparent); }
 div.dt-processing > div:last-child > div { background: var(--accent); }
 div.dt-container div.dt-processing { background: var(--panel); border: 1px solid var(--border); color: var(--text); }
+
+.badge.bad { background: color-mix(in srgb, #c62828 20%, transparent); color: #c62828; }
+table.settings-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.settings-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+table.settings-table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.s-edit { align-items: center; }
+.s-edit .s-input { width: 160px; padding: 4px 6px; }
+.server-log { max-height: 420px; overflow: auto; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
+.server-log .lvl-error { color: #c62828; }
+.server-log .lvl-warn { color: #b8661a; }
+a.btn-like[hidden] { display: none; }

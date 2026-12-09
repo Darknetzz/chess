@@ -43,6 +43,7 @@
         <button type="button" role="tab" data-tab="ratings">Ratings</button>
         <button type="button" role="tab" data-tab="users">Users</button>
         <button type="button" role="tab" data-tab="settings">Settings</button>
+        <button type="button" role="tab" data-tab="log">Log</button>
       </nav>
 
       <section class="admin-pane" data-pane="overview">
@@ -86,6 +87,9 @@
       </section>
 
       <section class="admin-pane" data-pane="users" hidden>
+        <div class="admin-filters">
+          <button type="button" id="u-create"><i data-icon="user-plus"></i><span class="lbl">Create user</span></button>
+        </div>
         <table id="users-table" class="display compact" style="width:100%"></table>
       </section>
 
@@ -100,15 +104,57 @@
         <fieldset class="admin-settings">
           <legend>Admins</legend>
           <p id="s-admins"></p>
-          <p class="hint-text">Set with <code>CHESS_ADMIN_USERS</code> in <code>.env</code> (both containers read it).</p>
+          <p class="hint-text">From <code>CHESS_ADMIN_USERS</code> (always admins) plus accounts made admin under Users.</p>
         </fieldset>
+        <h3>Bot service</h3>
+        <p class="hint-text">Each value comes from its env var unless overridden here. Changes apply at once and survive restarts; <em>Use env</em> drops the override. Secrets are never shown again once saved.</p>
+        <table class="settings-table" id="bot-settings"></table>
+        <h3>Not changeable here</h3>
+        <table class="kv" id="bot-readonly"></table>
+        <p class="hint-text"><code>CHESS_PORT</code> and <code>CHESS_IMAGE_TAG</code> are read by Docker Compose, outside the containers.</p>
         <fieldset class="admin-settings">
           <legend>Version</legend>
           <p id="s-version"></p>
         </fieldset>
       </section>
+      <section class="admin-pane" data-pane="log" hidden>
+        <div class="admin-filters">
+          <button type="button" id="l-reload"><i data-icon="rotate-ccw"></i><span class="lbl">Reload</span></button>
+        </div>
+        <h3>Admin actions</h3>
+        <table id="audit-table" class="display compact" style="width:100%"></table>
+        <h3>Bot service output <span class="muted">(last 1000 lines since the last restart)</span></h3>
+        <pre id="server-log" class="server-log"></pre>
+      </section>
     </div>
   </main>
+
+  <dialog id="create-modal" class="apikey-dialog">
+    <form method="dialog" id="create-form">
+      <h2>Create user</h2>
+      <div class="group"><input id="create-name" placeholder="Username (3–24 letters, digits, _ or -)" maxlength="24" autocomplete="off" required></div>
+      <div class="group"><input type="password" id="create-pw" minlength="8" maxlength="1024" autocomplete="new-password" placeholder="Password (at least 8 characters)" required></div>
+      <label class="group"><input type="checkbox" id="create-admin"> Admin</label>
+      <p id="create-error" class="error"></p>
+      <div class="buttons" style="grid-template-columns: 1fr 1fr">
+        <button type="submit"><i data-icon="check"></i><span class="lbl">Create</span></button>
+        <button type="button" id="create-cancel"><i data-icon="x"></i><span class="lbl">Cancel</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="ban-modal" class="apikey-dialog">
+    <form method="dialog" id="ban-form">
+      <h2>Ban <span id="ban-user"></span></h2>
+      <p>They can't log in, are logged out everywhere and their API key stops working. Their games stay.</p>
+      <div class="group"><input id="ban-reason" maxlength="200" placeholder="Reason (shown to them at login, optional)" autocomplete="off"></div>
+      <p id="ban-error" class="error"></p>
+      <div class="buttons" style="grid-template-columns: 1fr 1fr">
+        <button type="submit"><i data-icon="ban"></i><span class="lbl">Ban</span></button>
+        <button type="button" id="ban-cancel"><i data-icon="x"></i><span class="lbl">Cancel</span></button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="pw-modal" class="apikey-dialog">
     <form method="dialog" id="pw-form">
@@ -124,8 +170,8 @@
   </dialog>
 
   <dialog id="token-modal" class="apikey-dialog">
-    <h2>New token</h2>
-    <p>The old token of this side stops working. Open the link to play that side, or hand the token to a bot.</p>
+    <h2 id="token-title">New token</h2>
+    <p id="token-help">The old token of this side stops working. Open the link to play that side, or hand the token to a bot.</p>
     <div class="group"><textarea id="token-text" rows="3" readonly></textarea></div>
     <div class="buttons" style="grid-template-columns: 1fr 1fr">
       <a id="token-link" class="btn-like" target="_blank" rel="noopener"><i data-icon="external-link"></i> Open as this side</a>

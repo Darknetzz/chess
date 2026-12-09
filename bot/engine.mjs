@@ -50,7 +50,7 @@ class Proc {
  * bestMove(fen, level, capMs?) resolves with a UCI move or null (no legal move); capMs caps the search time.
  * evaluate(fen) resolves with { cp, mate } for the side to move.
  * analyse(fen, { lines, depth, ms }) resolves with { depth, lines: [{ cp, mate, depth, pv }] }, best line first.
- * hash: MB of hash per engine.
+ * hash: MB of hash per engine. maxProcs 0 holds every job in the queue (see configure).
  */
 export function enginePool({ maxProcs = 2, maxDepth = 30, maxMs = 2000, hash = 16 } = {}) {
   const idle = [];
@@ -151,6 +151,7 @@ export function enginePool({ maxProcs = 2, maxDepth = 30, maxMs = 2000, hash = 1
   }
 
   function pump() {
+    while (idle.length > maxProcs) idle.pop().kill(); // after configure() lowered the cap
     while (running < maxProcs && queue.length) {
       const job = queue.shift();
       running++;
@@ -175,6 +176,12 @@ export function enginePool({ maxProcs = 2, maxDepth = 30, maxMs = 2000, hash = 1
     evaluate: (fen) => enqueue(() => evaluate(fen)),
     analyse: (fen, opts) => enqueue(() => analyse(fen, opts)),
     stats: () => ({ running, queued: queue.length, max_procs: maxProcs, max_depth: maxDepth, max_ms: maxMs }),
+    /** Change the caps at runtime (admin page). Searches already running finish; spare idle engines are stopped. */
+    configure(opts) {
+      ({ maxProcs = maxProcs, maxDepth = maxDepth, maxMs = maxMs } = opts);
+      while (idle.length > maxProcs) idle.pop().kill();
+      pump();
+    },
     close: () => idle.splice(0).forEach((p) => p.kill()),
   };
 }

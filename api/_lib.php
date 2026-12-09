@@ -57,7 +57,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const USERNAME_RE = '/^[A-Za-z0-9_-]{3,24}$/';
 
 function migrate(PDO $pdo): void
@@ -131,6 +131,22 @@ function migrate(PDO $pdo): void
         ALTER TABLE users ADD COLUMN sess_v INTEGER NOT NULL DEFAULT 0;
         PRAGMA user_version = 5;
         SQL);
+    // Admin page: admins granted per account (on top of ADMIN_USERS), bans, and an audit log of admin actions.
+    if ($version < 6) $pdo->exec(<<<SQL
+        ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE users ADD COLUMN banned_at INTEGER;
+        ALTER TABLE users ADD COLUMN ban_reason TEXT;
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id INTEGER PRIMARY KEY,
+            ts INTEGER NOT NULL,
+            admin TEXT NOT NULL,
+            action TEXT NOT NULL,
+            target TEXT NOT NULL DEFAULT '',
+            detail TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS audit_log_ts ON audit_log(ts);
+        PRAGMA user_version = 6;
+        SQL);
     $pdo->exec('COMMIT');
 }
 
@@ -179,11 +195,11 @@ function user_id(): ?int
     if (!isset($_SESSION['uid'])) return null;
     $uid = (int)$_SESSION['uid'];
     if ($checked === $uid) return $uid;
-    // An admin can log a user out everywhere (password reset, account deleted): the session's version must still match.
-    $st = db()->prepare('SELECT sess_v FROM users WHERE id = ?');
+    // An admin can log a user out everywhere (password reset, ban, account deleted): the session's version must still match.
+    $st = db()->prepare('SELECT sess_v, banned_at FROM users WHERE id = ?');
     $st->execute([$uid]);
-    $v = $st->fetchColumn();
-    if ($v === false || (int)$v !== (int)($_SESSION['v'] ?? 0)) {
+    $row = $st->fetch();
+    if (!$row || $row['banned_at'] !== null || (int)$row['sess_v'] !== (int)($_SESSION['v'] ?? 0)) {
         $_SESSION = [];
         session_destroy();
         return null;
@@ -236,9 +252,20 @@ function admin_users(): array
     return array_values(array_filter(array_map(fn($u) => strtolower(trim($u)), explode(',', getenv('ADMIN_USERS') ?: ''))));
 }
 
+/** Admin: listed in ADMIN_USERS, or made admin on the admin page (users.is_admin). */
 function is_admin(string $username): bool
 {
-    return in_array(strtolower($username), admin_users(), true);
+    if (in_array(strtolower($username), admin_users(), true)) return true;
+    $st = db()->prepare('SELECT is_admin FROM users WHERE username = ? AND banned_at IS NULL');
+    $st->execute([$username]);
+    return (int)$st->fetchColumn() === 1;
+}
+
+/** Record an admin action (admin page → Log). */
+function audit(string $admin, string $action, string $target = '', string $detail = ''): void
+{
+    db()->prepare('INSERT INTO audit_log (ts, admin, action, target, detail) VALUES (?, ?, ?, ?, ?)')
+        ->execute([(int)(microtime(true) * 1000), $admin, $action, $target, mb_substr($detail, 0, 500)]);
 }
 
 function require_user(): int
@@ -269,7 +296,7 @@ function api_key_user(): ?int
     if ($key === null) return null;
     if (method() !== 'GET') fail(403, 'API keys are read-only');
     if (!preg_match(API_KEY_RE, $key)) fail(401, 'Invalid API key');
-    $st = db()->prepare('SELECT id FROM users WHERE api_key_hash = ?');
+    $st = db()->prepare('SELECT id FROM users WHERE api_key_hash = ? AND banned_at IS NULL');
     $st->execute([hash('sha256', $key)]);
     $id = $st->fetchColumn();
     return $id === false ? fail(401, 'Invalid API key') : (int)$id;

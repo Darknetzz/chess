@@ -10,6 +10,17 @@ import { Chess, DEFAULT_POSITION, validateFen } from '../vendor/chess.js/chess.j
 import { enginePool } from './engine.mjs';
 import { mcpServer, libraryFetch, SUPPORTED, META_VERSION, E as RPC } from './mcp-core.mjs';
 
+// Recent console output, for the admin page's Log tab (docker logs has the rest).
+const LOG_LINES = 1000;
+const serverLog = [];
+for (const level of ['log', 'warn', 'error']) {
+  const orig = console[level].bind(console);
+  console[level] = (...args) => {
+    serverLog.push({ ts: Date.now(), level, text: args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ') });
+    if (serverLog.length > LOG_LINES) serverLog.splice(0, serverLog.length - LOG_LINES);
+    orig(...args);
+  };
+}
 const envInt = (k, d) => (Number.isInteger(+process.env[k]) && +process.env[k] > 0 ? +process.env[k] : d);
 const PORT = envInt('PORT', 3000);
 const DATA_DIR = process.env.DATA_DIR || fileURLToPath(new URL('../data', import.meta.url));
@@ -20,10 +31,6 @@ const CLOCK_MAX_MS = 10_800_000;
 const INCREMENT_MAX_MS = 180_000;
 const FIRST_MOVE_MS = 1_800_000; // limit for each side's first move, counted from when both sides have joined
 const JOIN_MS = 86_400_000; // games where both sides never connected are aborted this long after creation
-const DEFAULT_MOVE_MS = Math.min(MAX_MOVE_MS, Math.max(MIN_MOVE_MS, envInt('BOT_MOVE_TIME_MS', 30_000)));
-const CREATE_PER_HOUR = envInt('BOT_CREATE_PER_HOUR', 30);
-const PROXY_HOPS = Number.isInteger(+process.env.BOT_PROXY_HOPS) ? +process.env.BOT_PROXY_HOPS : 1;
-const WAIT_MS = envInt('BOT_WAIT_MS', 30_000);
 const MAX_BODY = 65_536; // room for a PGN to start from
 const PGN_MAX = 60_000;
 const START_MOVES_MAX = 1_000;
@@ -35,15 +42,6 @@ const SIDE = { w: 'white', b: 'black' };
 const SIDE_CODE = { white: 'w', black: 'b' };
 const NAME_MAX = 40;
 const PRESENCE_MS = 40_000; // a side counts as connected while it has an open /wait or made a request this recently
-const engines = enginePool({
-  maxProcs: envInt('BOT_ENGINE_MAX_PROCS', 2),
-  maxDepth: envInt('BOT_ENGINE_MAX_DEPTH', 30),
-  maxMs: envInt('BOT_ENGINE_MAX_MS', 2000),
-});
-// Engines for the MCP analyze_position tool: a pool of their own, so analysis never delays engine moves in live games.
-// BOT_ANALYSIS_MAX_PROCS=0 turns the tool off.
-const ANALYSIS = { procs: process.env.BOT_ANALYSIS_MAX_PROCS === '0' ? 0 : envInt('BOT_ANALYSIS_MAX_PROCS', 1), depth: envInt('BOT_ANALYSIS_MAX_DEPTH', 22), ms: envInt('BOT_ANALYSIS_MAX_MS', 5000) };
-const analysers = ANALYSIS.procs > 0 ? enginePool({ maxProcs: ANALYSIS.procs, maxDepth: ANALYSIS.depth, maxMs: ANALYSIS.ms, hash: 64 }) : null;
 
 // ---------- storage ----------
 mkdirSync(DATA_DIR, { recursive: true });
@@ -213,6 +211,122 @@ if (db.prepare('PRAGMA user_version').get().user_version < 14) {
     COMMIT;
   `);
 }
+// ---------- settings ----------
+// Every runtime setting comes from its env var, unless the admin page stored an override in the settings table.
+// Secrets (MCP_TOKEN, MCP_LIBRARY_KEY) are never sent back; an empty override turns them off.
+db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, admin TEXT NOT NULL, action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');`);
+const qAudit = {
+  add: db.prepare('INSERT INTO audit_log (ts, admin, action, target, detail) VALUES (?, ?, ?, ?, ?)'),
+  list: db.prepare('SELECT * FROM audit_log WHERE (:before = 0 OR id < :before) ORDER BY id DESC LIMIT :limit'),
+};
+/** Record an admin action (admin page → Log). */
+const audit = (admin, action, target = '', detail = '') => qAudit.add.run(Date.now(), admin, action, target, String(detail).slice(0, 500));
+const SETTINGS = [
+  { key: 'move_time_ms', env: 'BOT_MOVE_TIME_MS', kind: 'int', min: MIN_MOVE_MS, max: MAX_MOVE_MS, def: 30_000, label: 'Default time per move (ms) for API games created without one' },
+  { key: 'create_per_hour', env: 'BOT_CREATE_PER_HOUR', kind: 'int', min: 1, max: 100_000, def: 30, label: 'Games one IP may create per hour' },
+  { key: 'proxy_hops', env: 'BOT_PROXY_HOPS', kind: 'int', min: 0, max: 10, def: 1, label: 'Reverse proxies that append to X-Forwarded-For (wrong = shared rate limit)' },
+  { key: 'wait_ms', env: 'BOT_WAIT_MS', kind: 'int', min: 1_000, max: 120_000, def: 30_000, label: 'Long-poll timeout of /wait (ms); MCP waits at most 25000' },
+  { key: 'engine_max_procs', env: 'BOT_ENGINE_MAX_PROCS', kind: 'int', min: 1, max: 32, def: 2, label: 'Stockfish processes for headless games' },
+  { key: 'engine_max_depth', env: 'BOT_ENGINE_MAX_DEPTH', kind: 'int', min: 1, max: 60, def: 30, label: 'Search depth cap for headless games' },
+  { key: 'engine_max_ms', env: 'BOT_ENGINE_MAX_MS', kind: 'int', min: 50, max: 60_000, def: 2_000, label: 'Time per engine move (ms)' },
+  { key: 'analysis_max_procs', env: 'BOT_ANALYSIS_MAX_PROCS', kind: 'int', min: 0, max: 32, def: 1, label: 'Stockfish processes for MCP analyze_position (0 = tool off)' },
+  { key: 'analysis_max_depth', env: 'BOT_ANALYSIS_MAX_DEPTH', kind: 'int', min: 1, max: 60, def: 22, label: 'Search depth cap for analysis' },
+  { key: 'analysis_max_ms', env: 'BOT_ANALYSIS_MAX_MS', kind: 'int', min: 100, max: 60_000, def: 5_000, label: 'Time per analysis (ms)' },
+  { key: 'mcp_allowed_origins', env: 'MCP_ALLOWED_ORIGINS', kind: 'list', def: '', label: 'Browser origins allowed to call /mcp (comma-separated)' },
+  { key: 'mcp_token', env: 'MCP_TOKEN', kind: 'secret', min: 16, def: '', label: 'Bearer token for /mcp (off = /mcp is 404)' },
+  { key: 'mcp_library_key', env: 'MCP_LIBRARY_KEY', kind: 'secret', pattern: /^ck_[A-Za-z0-9_-]{43}$/, def: '', label: 'Default web-app API key for the MCP library tools (ck_…)' },
+];
+const SETTING = Object.fromEntries(SETTINGS.map((d) => [d.key, d]));
+const qs = {
+  all: db.prepare('SELECT key, value FROM settings'),
+  set: db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
+  del: db.prepare('DELETE FROM settings WHERE key = ?'),
+};
+/** Parse a value for a setting; throws a 400 when it doesn't fit (env values fall back to the default instead). */
+function parseSetting(d, raw) {
+  const bad = (why) => err(400, 'invalid_setting', `${d.env}: ${why}`);
+  if (d.kind === 'int') {
+    const n = typeof raw === 'number' ? raw : /^\s*-?\d+\s*$/.test(String(raw)) ? Number.parseInt(raw, 10) : NaN;
+    if (!Number.isInteger(n) || n < d.min || n > d.max) throw bad(`a whole number from ${d.min} to ${d.max}`);
+    return n;
+  }
+  if (typeof raw !== 'string' || raw.length > 2000) throw bad('text expected');
+  const v = raw.trim();
+  if (d.kind === 'list') return v.split(',').map((x) => x.trim()).filter(Boolean).join(',');
+  if (v && d.min && v.length < d.min) throw bad(`at least ${d.min} characters`);
+  if (v && d.pattern && !d.pattern.test(v)) throw bad('wrong format');
+  if (/\s/.test(v)) throw bad('no spaces');
+  return v;
+}
+const envSetting = (d) => {
+  const raw = process.env[d.env];
+  if (raw === undefined || raw === '') return undefined;
+  if (d.kind === 'secret') return raw.trim(); // as configured: the length/format checks are for values set on the admin page
+  try {
+    return parseSetting(d, raw);
+  } catch {
+    if (d.kind === 'int' && Number.isInteger(+raw)) return Math.min(d.max, Math.max(d.min, +raw)); // out of range: clamp
+    console.error(`ignoring ${d.env}: invalid value`);
+    return undefined;
+  }
+};
+const overrides = new Map(qs.all.all().filter((r) => SETTING[r.key]).map((r) => [r.key, SETTING[r.key].kind === 'int' ? +r.value : r.value]));
+/** Effective settings: override, else env, else default. Read through cfg everywhere; applySettings() pushes changes to the pools. */
+const cfg = {};
+function computeSettings() {
+  for (const d of SETTINGS) cfg[d.key] = overrides.has(d.key) ? overrides.get(d.key) : (envSetting(d) ?? d.def);
+  cfg.origins = new Set(cfg.mcp_allowed_origins ? cfg.mcp_allowed_origins.split(',') : []);
+}
+computeSettings();
+
+/** Settings for the admin page: env value, override and effective value of each (secrets only as set / not set). */
+function settingsView() {
+  return {
+    settings: SETTINGS.map((d) => {
+      const env = envSetting(d);
+      const o = overrides.has(d.key) ? overrides.get(d.key) : null;
+      const base = { key: d.key, env: d.env, kind: d.kind, label: d.label, min: d.min ?? null, max: d.max ?? null, default: d.kind === 'secret' ? null : d.def };
+      if (d.kind === 'secret') return { ...base, env_set: !!env, override: o === null ? null : o ? 'set' : 'off', active: !!cfg[d.key] };
+      return { ...base, env_value: env ?? null, override: o, value: cfg[d.key] };
+    }),
+    // Not changeable here: needed before the database opens, or the admin check itself depends on them.
+    readonly: [
+      { env: 'LIBRARY_API_URL', value: LIBRARY_API_URL, why: 'The admin login is checked through it: a wrong value would lock the admin page.' },
+      { env: 'ADMIN_USERS', value: [...ADMINS].join(', '), why: 'Admins from the env always stay admins; make more under Users.' },
+      { env: 'PORT', value: String(PORT), why: 'Needed before settings load.' },
+      { env: 'DATA_DIR', value: DATA_DIR, why: 'Holds the database the overrides live in.' },
+    ],
+  };
+}
+
+/** Store (value) or drop (null: back to the env value) one override, then apply it. */
+function setSetting(key, value) {
+  const d = SETTING[key];
+  if (!d) throw err(400, 'unknown_setting', `Unknown setting "${key}"`);
+  if (value === null) {
+    overrides.delete(key);
+    qs.del.run(key);
+  } else {
+    const v = parseSetting(d, value);
+    overrides.set(key, v);
+    qs.set.run(key, String(v));
+  }
+  computeSettings();
+  applySettings();
+}
+
+const engines = enginePool({ maxProcs: cfg.engine_max_procs, maxDepth: cfg.engine_max_depth, maxMs: cfg.engine_max_ms });
+// Engines for the MCP analyze_position tool: a pool of their own, so analysis never delays engine moves in live games.
+// analysis_max_procs 0 turns the tool off.
+const analysers = enginePool({ maxProcs: cfg.analysis_max_procs, maxDepth: cfg.analysis_max_depth, maxMs: cfg.analysis_max_ms, hash: 64 });
+function applySettings() {
+  engines.configure({ maxProcs: cfg.engine_max_procs, maxDepth: cfg.engine_max_depth, maxMs: cfg.engine_max_ms });
+  analysers.configure({ maxProcs: cfg.analysis_max_procs, maxDepth: cfg.analysis_max_depth, maxMs: cfg.analysis_max_ms });
+  server.requestTimeout = cfg.wait_ms + 30_000;
+}
+
 const q = {
   insert: db.prepare(`INSERT INTO games (id, created_at, white_hash, black_hash, move_time_ms, deadline_at, white_name, black_name, engine_side, engine_level,
     clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side, rated,
@@ -559,15 +673,15 @@ async function readJson(req) {
 
 function clientIp(req) {
   const xff = (req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
-  // Each trusted proxy appends one entry; the client's address is PROXY_HOPS from the end.
-  return (PROXY_HOPS > 0 && xff.length >= PROXY_HOPS ? xff[xff.length - PROXY_HOPS] : null) || req.socket.remoteAddress || '?';
+  // Each trusted proxy appends one entry; the client's address is proxy_hops from the end.
+  return (cfg.proxy_hops > 0 && xff.length >= cfg.proxy_hops ? xff[xff.length - cfg.proxy_hops] : null) || req.socket.remoteAddress || '?';
 }
 
 const createLog = new Map(); // ip -> [timestamps]
 function rateLimit(ip) {
   const now = Date.now();
   const recent = (createLog.get(ip) || []).filter((t) => now - t < 3_600_000);
-  if (recent.length >= CREATE_PER_HOUR) {
+  if (recent.length >= cfg.create_per_hour) {
     const retry = Math.ceil((recent[0] + 3_600_000 - now) / 1000);
     throw err(429, 'rate_limited', `Too many games created; try again in ${retry}s`, { retry_after_s: retry });
   }
@@ -701,16 +815,16 @@ const whoCache = new Map(); // session id -> { user, at }
  * Username of the web-app account the request's session cookie belongs to, or null (guest, or the web app is unreachable).
  * The browser's cookie reaches us through the same-origin proxy; the web app is asked who it is.
  */
-async function whoami(req) {
+async function whoami(req, fresh = false) {
   const sid = /(?:^|;\s*)chess_sid=([A-Za-z0-9,-]{16,256})/.exec(req.headers.cookie || '')?.[1];
   if (!sid) return null;
   const hit = whoCache.get(sid);
-  if (hit && Date.now() - hit.at < WHO_TTL_MS) return hit.user;
+  if (!fresh && hit && Date.now() - hit.at < WHO_TTL_MS) return hit.user;
   let user = null;
   try {
     const r = await fetch(`${LIBRARY_API_URL.replace(/\/+$/, '')}/api/auth.php?a=me`, { headers: { Cookie: `chess_sid=${sid}` }, signal: AbortSignal.timeout(2000) });
-    const name = r.ok ? (await r.json())?.user?.username : null;
-    if (typeof name === 'string' && USER_RE.test(name)) user = name;
+    const u = r.ok ? (await r.json())?.user : null;
+    if (typeof u?.username === 'string' && USER_RE.test(u.username)) user = noteAdmin(u);
   } catch {
     return null; // not cached: try again next time
   }
@@ -737,8 +851,9 @@ async function keyUser(key) {
     return null;
   }
   if (r.status === 401) throw err(401, 'invalid_api_key', 'The web app does not know this API key');
-  const name = r.ok ? (await r.json().catch(() => null))?.user?.username : null;
-  if (typeof name !== 'string' || !USER_RE.test(name)) return null;
+  const u = r.ok ? (await r.json().catch(() => null))?.user : null;
+  if (typeof u?.username !== 'string' || !USER_RE.test(u.username)) return null;
+  const name = noteAdmin(u);
   if (keyCache.size > 5000) keyCache.clear();
   keyCache.set(k, { user: name, at: Date.now() });
   return name;
@@ -750,6 +865,13 @@ const caller = (req) => (req.headers['x-api-key'] ? keyUser(String(req.headers['
 // ---------- token recovery ----------
 // Accounts (web-app usernames) that may get a new token for any side of any ongoing game.
 const ADMINS = new Set((process.env.ADMIN_USERS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+// Admins added on the admin page live in the web app, which says so in auth.php?a=me ("admin"); remembered per account.
+const webAdmins = new Map(); // lower-case username -> admin flag from the last lookup
+function noteAdmin(u) {
+  webAdmins.set(u.username.toLowerCase(), u.admin === true);
+  return u.username;
+}
+const isAdmin = (user) => !!user && (ADMINS.has(user.toLowerCase()) || webAdmins.get(user.toLowerCase()) === true);
 const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 /**
@@ -759,7 +881,7 @@ const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 function recoverableSides(g, user) {
   const r = g.row;
   if (!user || r.status !== 'ongoing') return [];
-  const admin = ADMINS.has(user.toLowerCase());
+  const admin = isAdmin(user);
   if (!admin && !same(r.creator, user)) return [];
   return ['w', 'b'].filter((c) => r.engine_side !== c && (admin || !r[`${SIDE[c]}_user`] || same(r[`${SIDE[c]}_user`], user)));
 }
@@ -773,7 +895,7 @@ function reissue(g, user, sideName) {
   const r = g.row;
   if (!user) throw err(401, 'no_account', 'Recovering a token needs the web-app account that created the game: sign in, or send its API key as "X-Api-Key: ck_…"');
   needOngoing(g);
-  if (!ADMINS.has(user.toLowerCase()) && !same(r.creator, user)) throw err(403, 'not_creator', `Game ${r.id} was not created by ${user}`);
+  if (!isAdmin(user) && !same(r.creator, user)) throw err(403, 'not_creator', `Game ${r.id} was not created by ${user}`);
   const sides = recoverableSides(g, user);
   if (!sides.length) throw err(403, 'not_recoverable', 'No side of this game can be recovered (engine sides, or sides bound to another account)');
   let side = SIDE_CODE[sideName];
@@ -1006,7 +1128,7 @@ function create(body, req, user = null, creator = null) {
     clock = { initial: c.initial_ms, inc };
   }
   // Clock games: move_time_ms is the limit for each side's first move.
-  let ms = clock ? FIRST_MOVE_MS : (body.move_time_ms ?? DEFAULT_MOVE_MS);
+  let ms = clock ? FIRST_MOVE_MS : (body.move_time_ms ?? cfg.move_time_ms);
   if (!Number.isInteger(ms) || ms < MIN_MOVE_MS || ms > MAX_MOVE_MS) {
     throw err(400, 'invalid_move_time', `move_time_ms must be an integer between ${MIN_MOVE_MS} and ${MAX_MOVE_MS}`);
   }
@@ -1328,7 +1450,7 @@ function wait(g, url, res, side) {
   const since = raw === null ? state(g).ply : Number(raw);
   const ac = new AbortController();
   res.on('close', () => ac.abort());
-  return waitFor(g, since, side, ac.signal, WAIT_MS);
+  return waitFor(g, since, side, ac.signal, cfg.wait_ms);
 }
 // Resolves with the state once ply > since, the game ends, presence changes or `ms` pass; null if aborted.
 function waitFor(g, since, side, signal, ms) {
@@ -1361,14 +1483,11 @@ function waitFor(g, since, side, signal, ms) {
 }
 
 // ---------- MCP over Streamable HTTP (POST /mcp), same tools as bot/mcp.mjs, game logic in-process ----------
-const MCP_TOKEN = process.env.MCP_TOKEN || '';
-const MCP_ORIGINS = new Set((process.env.MCP_ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean));
-const MCP_WAIT_MS = Math.min(WAIT_MS, 25_000); // stay under common proxy read timeouts
+const MCP_WAIT_MAX_MS = 25_000; // stay under common proxy read timeouts
 const MCP_MAX_BODY = 80_000; // create_game may carry a PGN
 // Web app (PHP) the library tools read from with a user's API key; in Docker the "chess" service.
 const LIBRARY_API_URL = process.env.LIBRARY_API_URL || 'http://chess';
-// Optional default library key for /mcp (it is already owner-only behind MCP_TOKEN), so agents needn't be given one.
-const MCP_LIBRARY_KEY = process.env.MCP_LIBRARY_KEY || '';
+// Optional default library key for /mcp (cfg.mcp_library_key; /mcp is already owner-only behind the token), so agents needn't be given one.
 const digest = (s) => createHash('sha256').update(s).digest();
 const withYou = (s, side) => (side ? { ...s, you: SIDE[side] } : s);
 const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id, error: { code, message, ...(data ? { data } : {}) } });
@@ -1384,7 +1503,7 @@ function mcpBackend(req, signal) {
   // Caller's web-app account: the "X-Api-Key" header, else the server's default key (MCP_LIBRARY_KEY). Looked up once, when needed.
   let account;
   const me = () => {
-    const key = req.headers['x-api-key'] ? String(req.headers['x-api-key']).trim() : MCP_LIBRARY_KEY;
+    const key = req.headers['x-api-key'] ? String(req.headers['x-api-key']).trim() : cfg.mcp_library_key;
     account ??= key ? keyUser(key) : Promise.resolve(null);
     return account;
   };
@@ -1425,7 +1544,7 @@ function mcpBackend(req, signal) {
     },
     wait: async (id, since, token) => {
       const [g, side] = join(id, token);
-      const s = await waitFor(g, since, side, signal, MCP_WAIT_MS);
+      const s = await waitFor(g, since, side, signal, Math.min(cfg.wait_ms, MCP_WAIT_MAX_MS));
       if (!s) throw err(499, 'aborted', 'Request closed');
       return withYou(s, side);
     },
@@ -1446,10 +1565,10 @@ function mcpBackend(req, signal) {
         .map((g) => (recoverableSides(g, user).length ? { ...state(g), recoverable: true } : state(g)));
     },
     library: (key, query) => libraryFetch(LIBRARY_API_URL, key, query),
-    libraryKey: MCP_LIBRARY_KEY || undefined,
-    ...(analysers && {
+    libraryKey: cfg.mcp_library_key || undefined,
+    ...(cfg.analysis_max_procs > 0 && {
       analyse: (fen, opts) => analysers.analyse(cleanFen(fen), opts),
-      analysisLimits: { depth: ANALYSIS.depth, ms: ANALYSIS.ms },
+      analysisLimits: { depth: cfg.analysis_max_depth, ms: cfg.analysis_max_ms },
     }),
   };
 }
@@ -1482,16 +1601,16 @@ function mcpLink(req) {
 }
 
 async function handleMcp(req, res) {
-  if (!MCP_TOKEN) throw err(404, 'not_found', 'Unknown endpoint');
+  if (!cfg.mcp_token) throw err(404, 'not_found', 'Unknown endpoint');
   // DNS-rebinding guard: browsers always send Origin; MCP clients normally don't.
   const origin = req.headers.origin;
-  if (origin !== undefined && !MCP_ORIGINS.has(origin)) return send(res, 403, rpcError(null, RPC.invalid, `Origin not allowed: ${origin}`));
+  if (origin !== undefined && !cfg.origins.has(origin)) return send(res, 403, rpcError(null, RPC.invalid, `Origin not allowed: ${origin}`));
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     throw err(405, 'method_not_allowed', 'Use POST for /mcp (no SSE stream is offered)');
   }
   const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '')?.[1] || '';
-  if (!timingSafeEqual(digest(bearer), digest(MCP_TOKEN))) {
+  if (!timingSafeEqual(digest(bearer), digest(cfg.mcp_token))) {
     res.setHeader('WWW-Authenticate', 'Bearer');
     throw err(401, 'unauthorized', 'Missing or invalid MCP bearer token');
   }
@@ -1552,9 +1671,9 @@ const qa = {
 };
 
 async function needAdmin(req) {
-  const user = await whoami(req);
+  const user = await whoami(req, true); // no cache: admin rights and bans take effect at once
   if (!user) throw err(401, 'no_account', 'Sign in with an admin account');
-  if (!ADMINS.has(user.toLowerCase())) throw err(403, 'not_admin', `${user} is not an admin (ADMIN_USERS)`);
+  if (!isAdmin(user)) throw err(403, 'not_admin', `${user} is not an admin`);
   if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'chess') throw err(403, 'csrf', 'Missing "X-Requested-With: chess" header');
   return user;
 }
@@ -1629,10 +1748,10 @@ function adminOverview(admin) {
     in_memory: live.size,
     rated_players: Object.fromEntries(LADDERS.map((k) => [k, r[k].length])),
     engines: engines.stats(),
-    analysis: analysers ? analysers.stats() : null,
+    analysis: cfg.analysis_max_procs > 0 ? analysers.stats() : null,
     config: {
-      default_move_time_ms: DEFAULT_MOVE_MS, create_per_hour: CREATE_PER_HOUR, proxy_hops: PROXY_HOPS, wait_ms: WAIT_MS,
-      mcp: !!MCP_TOKEN, mcp_library_key: !!MCP_LIBRARY_KEY, admins: [...ADMINS], elo: { start: ELO_START, k: ELO_K },
+      default_move_time_ms: cfg.move_time_ms, create_per_hour: cfg.create_per_hour, proxy_hops: cfg.proxy_hops, wait_ms: cfg.wait_ms,
+      mcp: !!cfg.mcp_token, mcp_library_key: !!cfg.mcp_library_key, admins: [...ADMINS], elo: { start: ELO_START, k: ELO_K },
     },
     uptime_s: Math.round(process.uptime()),
   };
@@ -1677,13 +1796,17 @@ function adminVoid(g, voided) {
   if (g.row.status === 'ongoing') wake(g);
 }
 
-const ADMIN_ROUTE = /^\/api\/games\/admin\/(?:(overview|games|players|ratings)|games\/([A-Za-z0-9]{10})(?:\/(void|abort|token))?)\/?$/;
+const ADMIN_ROUTE = /^\/api\/games\/admin\/(?:(overview|games|players|ratings|settings|log)|games\/([A-Za-z0-9]{10})(?:\/(void|abort|token))?)\/?$/;
 
 async function handleAdmin(req, res, url) {
   const m = ADMIN_ROUTE.exec(url.pathname);
   if (!m) throw err(404, 'not_found', 'Unknown endpoint');
   const [, list, id, action] = m;
-  const want = list ? 'GET' : action ? 'POST' : 'DELETE';
+  const want = list === 'settings' ? req.method : list ? 'GET' : action ? 'POST' : 'DELETE';
+  if (list === 'settings' && want !== 'GET' && want !== 'POST') {
+    res.setHeader('Allow', 'GET, POST');
+    throw err(405, 'method_not_allowed', 'Use GET or POST for this endpoint');
+  }
   if (req.method !== want) {
     res.setHeader('Allow', want);
     throw err(405, 'method_not_allowed', `Use ${want} for this endpoint`);
@@ -1692,19 +1815,47 @@ async function handleAdmin(req, res, url) {
   if (list === 'overview') return send(res, 200, adminOverview(admin));
   if (list === 'games') return send(res, 200, adminGames(url.searchParams));
   if (list === 'players') return send(res, 200, adminPlayers());
+  if (list === 'log') {
+    const limit = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get('limit'), 10) || 200));
+    const before = Number.parseInt(url.searchParams.get('before'), 10) || 0;
+    return send(res, 200, { entries: qAudit.list.all({ before, limit }), server: serverLog.slice(-limit) });
+  }
+  if (list === 'settings') {
+    if (req.method === 'POST') {
+      const body = await readJson(req);
+      if (body.value === undefined) throw err(400, 'invalid_setting', 'Give "key" and "value" (null = back to the env value)');
+      setSetting(body.key, body.value);
+      const d = SETTING[body.key];
+      audit(admin, 'setting', d.env, body.value === null ? 'env' : d.kind === 'secret' ? (body.value ? 'set' : 'off') : String(cfg[body.key]));
+      console.log(`setting ${d.env} ${body.value === null ? 'reset to env' : 'changed'} by ${admin}`);
+    }
+    return send(res, 200, settingsView());
+  }
   if (list === 'ratings') {
     const r = ratings();
     return send(res, 200, { start: ELO_START, ...Object.fromEntries(LADDERS.map((k) => [k, r[k]])) });
   }
   const g = needGame(id);
+  const who = (r) => `${r.white_user || r.white_name || '?'} vs ${r.black_user || r.black_name || '?'}`;
   if (!action) {
+    const desc = `${who(g.row)}, ${g.row.result} ${g.row.status}`;
     adminDelete(g);
+    audit(admin, 'game.delete', id, desc);
     return send(res, 200, { game_id: id, deleted: true });
   }
   const body = await readJson(req);
-  if (action === 'token') return send(res, 200, reissue(g, admin, body.side));
-  if (action === 'abort') adminAbort(g);
-  else adminVoid(g, body.voided);
+  if (action === 'token') {
+    const s = reissue(g, admin, body.side);
+    audit(admin, 'game.token', id, s.you);
+    return send(res, 200, s);
+  }
+  if (action === 'abort') {
+    adminAbort(g);
+    audit(admin, 'game.abort', id, who(g.row));
+  } else {
+    adminVoid(g, body.voided);
+    audit(admin, body.voided ? 'game.void' : 'game.unvoid', id, `${who(g.row)}, ${g.row.result}`);
+  }
   return send(res, 200, adminRow(g.row, ratings().deltas));
 }
 
@@ -1793,7 +1944,7 @@ const server = http.createServer((req, res) => {
     send(res, 500, { error: 'server_error', message: 'Internal error' });
   });
 });
-server.requestTimeout = WAIT_MS + 30_000;
+server.requestTimeout = cfg.wait_ms + 30_000;
 
 // ---------- startup: restore live games; don't punish bots for our downtime ----------
 const now = Date.now();
@@ -1811,14 +1962,14 @@ for (const row of q.ongoing.all()) {
   load(row.id);
 }
 
-server.listen(PORT, () => console.log(`bot api on :${PORT}, ${live.size} live game(s), data ${DATA_DIR}, MCP ${MCP_TOKEN ? 'on /mcp' : 'off (no MCP_TOKEN)'}`));
+server.listen(PORT, () => console.log(`bot api on :${PORT}, ${live.size} live game(s), data ${DATA_DIR}, MCP ${cfg.mcp_token ? 'on /mcp' : 'off (no MCP_TOKEN)'}`));
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
     server.close();
     server.closeAllConnections();
     engines.close();
-    analysers?.close();
+    analysers.close();
     db.close();
     process.exit(0);
   });

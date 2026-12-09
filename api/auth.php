@@ -60,7 +60,7 @@ switch ($action) {
         $st->execute([$key]);
         if ((int)$st->fetchColumn() >= MAX_FAILS) fail(429, 'Too many failed attempts, try again later');
 
-        $st = $pdo->prepare('SELECT id, pass_hash FROM users WHERE username = ?');
+        $st = $pdo->prepare('SELECT id, pass_hash, banned_at, ban_reason FROM users WHERE username = ?');
         $st->execute([$username]);
         $row = $st->fetch();
         // Verify against a dummy hash when the user doesn't exist to keep timing similar.
@@ -73,6 +73,7 @@ switch ($action) {
             $pdo->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([hash_password($password), $row['id']]);
         }
         $pdo->prepare('DELETE FROM login_attempts WHERE key = ?')->execute([$key]);
+        if ($row['banned_at'] !== null) fail(403, 'This account is banned' . ($row['ban_reason'] ? ': ' . $row['ban_reason'] : ''));
         login_session((int)$row['id']);
         respond(me(user_id()));
 

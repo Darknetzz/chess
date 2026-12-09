@@ -9,13 +9,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SIDS = { alice: 'sidalice0123456789', bob: 'sidbob00123456789', boss: 'sidboss0123456789' };
+const SIDS = { alice: 'sidalice0123456789', bob: 'sidbob00123456789', boss: 'sidboss0123456789', helper: 'sidhelper123456789' };
+const WEB_ADMINS = new Set(['helper']); // admins added on the admin page: the web app reports them in auth.php?a=me
 const SERVER = fileURLToPath(new URL('./server.mjs', import.meta.url));
 
 const webApp = http.createServer((req, res) => {
   const sid = /chess_sid=([^;]+)/.exec(req.headers.cookie || '')?.[1];
   const user = (sid && Object.keys(SIDS).find((u) => SIDS[u] === sid)) || null;
-  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ user: user && { username: user } }));
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ user: user && { username: user, admin: WEB_ADMINS.has(user) } }));
 });
 
 let dir, base, proc;
@@ -27,7 +28,7 @@ before(async () => {
   base = `http://127.0.0.1:${port}`;
   proc = spawn(process.execPath, [SERVER], {
     env: {
-      ...process.env, PORT: String(port), DATA_DIR: dir, ADMIN_USERS: 'Boss', MCP_TOKEN: '',
+      ...process.env, PORT: String(port), DATA_DIR: dir, ADMIN_USERS: 'Boss', MCP_TOKEN: '', BOT_CREATE_PER_HOUR: '77',
       LIBRARY_API_URL: `http://127.0.0.1:${webApp.address().port}`, BOT_ENGINE_MAX_PROCS: '1', BOT_ANALYSIS_MAX_PROCS: '0',
     },
     stdio: ['ignore', 'ignore', 'inherit'],
@@ -145,4 +146,54 @@ test('games list filters and pages; players and ratings list accounts; admin iss
   const t = await rest(`/admin/games/${g.game_id}/token`, { method: 'POST', body: { side: 'black' }, user: 'boss' });
   assert.equal(t.data.you, 'black');
   assert.ok(t.data.token && t.data.token !== g.black_token);
+});
+
+test('settings: env value, override, reset; secrets are write-only and take effect at once', async () => {
+  const get = async () => Object.fromEntries((await rest('/admin/settings', { user: 'boss' })).data.settings.map((x) => [x.key, x]));
+  let s = await get();
+  assert.equal(s.create_per_hour.env_value, 77);
+  assert.equal(s.create_per_hour.value, 77);
+  assert.equal(s.create_per_hour.override, null);
+  assert.equal(s.mcp_token.active, false);
+  assert.equal((await rest('/admin/settings', { user: 'alice' })).status, 403);
+
+  const bad = await rest('/admin/settings', { method: 'POST', body: { key: 'create_per_hour', value: 0 }, user: 'boss' });
+  assert.equal(bad.data.error, 'invalid_setting');
+  assert.equal((await rest('/admin/settings', { method: 'POST', body: { key: 'nope', value: 1 }, user: 'boss' })).data.error, 'unknown_setting');
+
+  await rest('/admin/settings', { method: 'POST', body: { key: 'create_per_hour', value: '5' }, user: 'boss' });
+  s = await get();
+  assert.equal(s.create_per_hour.value, 5);
+  assert.equal(s.create_per_hour.override, 5);
+
+  const token = 'y'.repeat(20);
+  const mcp = () => fetch(`${base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}' });
+  assert.equal((await mcp()).status, 404);
+  assert.equal((await rest('/admin/settings', { method: 'POST', body: { key: 'mcp_token', value: 'short' }, user: 'boss' })).data.error, 'invalid_setting');
+  const set = await rest('/admin/settings', { method: 'POST', body: { key: 'mcp_token', value: token }, user: 'boss' });
+  assert.equal(JSON.stringify(set.data).includes(token), false);
+  assert.equal(set.data.settings.find((x) => x.key === 'mcp_token').override, 'set');
+  assert.notEqual((await mcp()).status, 404);
+  await rest('/admin/settings', { method: 'POST', body: { key: 'mcp_token', value: '' }, user: 'boss' });
+  assert.equal((await mcp()).status, 404);
+
+  await rest('/admin/settings', { method: 'POST', body: { key: 'create_per_hour', value: null }, user: 'boss' });
+  assert.equal((await get()).create_per_hour.value, 77);
+});
+
+test('an admin added in the web app (not in ADMIN_USERS) gets in', async () => {
+  assert.equal((await rest('/admin/overview', { user: 'helper' })).status, 200);
+  WEB_ADMINS.delete('helper');
+});
+
+test('admin actions land in the audit log; the server log is readable', async () => {
+  const { data: g } = await rest('', { method: 'POST', body: {} });
+  await rest(`/admin/games/${g.game_id}/abort`, { method: 'POST', user: 'boss' });
+  const log = (await rest('/admin/log?limit=50', { user: 'boss' })).data;
+  const e = log.entries.find((x) => x.target === g.game_id);
+  assert.equal(e.action, 'game.abort');
+  assert.equal(e.admin, 'boss');
+  assert.ok(log.entries.some((x) => x.action === 'setting' && x.target === 'MCP_TOKEN' && x.detail === 'off'));
+  assert.ok(log.server.some((l) => l.text.includes('bot api on')));
+  assert.equal((await rest('/admin/log', { user: 'alice' })).status, 403);
 });

@@ -174,9 +174,8 @@ $('#games-table').on('click', 'button[data-act]', async (e) => {
       const side = b.dataset.side;
       if (!(await confirmDialog(`Issue a new token for ${side} in ${id}? The current ${side} token stops working.`, { ok: 'New token' }))) return;
       const s = await bot(`games/${id}/token`, { method: 'POST', body: { side } });
-      $('#token-text').val(s.token);
-      $('#token-link').attr('href', `${ROOT}?game=${id}#token=${encodeURIComponent(s.token)}`);
-      document.getElementById('token-modal').showModal();
+      showSecret(`New ${side} token`, 'The old token of this side stops working. Open the link to play that side, or hand the token to a bot.', s.token,
+        `${ROOT}?game=${id}#token=${encodeURIComponent(s.token)}`);
     }
     reloadGames();
     loaded.delete('ratings'); // ladders may have changed
@@ -244,7 +243,7 @@ loaders.users = async () => {
       pageLength: 50,
       order: [[1, 'desc']],
       columns: [
-        { title: 'Account', data: 'username', render: (u, t, r) => (t !== 'display' ? u : `<a href="${ROOT}?player=${encodeURIComponent(u)}" target="_blank" rel="noopener">${esc(u)}</a>${r.admin ? ` ${badge('admin', 'ok')}` : ''}${r.id === null ? ` ${badge('no account', 'warn')}` : ''}`) },
+        { title: 'Account', data: 'username', render: (u, t, r) => (t !== 'display' ? u : `<a href="${ROOT}?player=${encodeURIComponent(u)}" target="_blank" rel="noopener">${esc(u)}</a>${userBadges(r)}`) },
         { title: 'Joined', data: 'created_at', render: (v, t) => (t === 'display' ? fmtDay(v && v * 1000) : v ?? 0) },
         { title: 'Rating', data: (r) => r.online?.ratings?.overall?.rating ?? null, className: 'dt-right', render: (v, t) => (t === 'display' ? v ?? '—' : v ?? 0) },
         { title: 'Online games', data: (r) => r.online?.finished ?? 0, className: 'dt-right', render: (v, t, r) => (t === 'display' ? `${v}${r.online?.ongoing ? ` <span class="muted">+${r.online.ongoing} on</span>` : ''}` : v) },
@@ -259,18 +258,32 @@ loaders.users = async () => {
   tables.users.clear().rows.add(rows).draw();
 };
 
+function userBadges(r) {
+  const b = [];
+  if (r.admin === 'env') b.push(badge('admin (env)', 'ok'));
+  if (r.admin === 'granted') b.push(badge('admin', 'ok'));
+  if (r.banned_at) b.push(`<span class="badge bad" title="${esc(`Banned ${fmtDate(r.banned_at * 1000)}${r.ban_reason ? `: ${r.ban_reason}` : ''}`)}">banned</span>`);
+  if (r.id === null) b.push(badge('no account', 'warn'));
+  return b.length ? ` ${b.join(' ')}` : '';
+}
+
 function userActions(r) {
   const b = [btn('games', 'history', 'Their games')];
   if (r.id !== null) {
     b.push(btn('password', 'key-round', 'Set a new password'));
     if (r.api_key) b.push(btn('apikey', 'ban', 'Revoke API key'));
     if (r.avatar) b.push(btn('avatar', 'image-off', 'Remove picture'));
-    if (r.username.toLowerCase() !== me) b.push(btn('logout', 'log-out', 'Log out everywhere'), btn('delete', 'user-x', 'Delete account'));
+    if (r.username.toLowerCase() !== me) {
+      if (r.admin !== 'env' && !r.banned_at) b.push(r.admin ? btn('unadmin', 'shield-off', 'Take away admin rights') : btn('makeadmin', 'shield-check', 'Make admin'));
+      if (!r.admin) b.push(r.banned_at ? btn('unban', 'undo-2', 'Lift the ban') : btn('ban', 'ban', 'Ban'));
+      b.push(btn('logout', 'log-out', 'Log out everywhere'), btn('delete', 'user-x', 'Delete account'));
+    }
   }
   return `<div class="acts">${b.join('')}</div>`;
 }
 
 let pwTarget = null;
+let banTarget = null;
 $('#users-table').on('click', 'button[data-act]', async (e) => {
   const r = tables.users.row(e.currentTarget.closest('tr')).data();
   const act = e.currentTarget.dataset.act;
@@ -284,20 +297,62 @@ $('#users-table').on('click', 'button[data-act]', async (e) => {
       document.getElementById('pw-modal').showModal();
       return;
     }
+    if (act === 'ban') {
+      banTarget = r;
+      $('#ban-user').text(r.username);
+      $('#ban-reason').val('');
+      $('#ban-error').text('');
+      document.getElementById('ban-modal').showModal();
+      return;
+    }
+    const call = {
+      makeadmin: ['admin', { admin: true }], unadmin: ['admin', { admin: false }], unban: ['ban', { banned: false }],
+    }[act];
     const ask = {
+      makeadmin: `Make ${r.username} an admin? They get this page, including user management and settings.`,
+      unadmin: `Take away ${r.username}'s admin rights?`,
+      unban: `Lift the ban on ${r.username}?`,
       apikey: `Revoke ${r.username}'s API key? Agents using it lose access to their saved games.`,
       avatar: `Remove ${r.username}'s picture?`,
       logout: `Log ${r.username} out on every device?`,
       delete: `Delete the account ${r.username}? Its settings, picture and saved games are deleted and the name can't be registered again. Its online games stay, so ratings don't change; void them separately if needed.`,
     }[act];
     if (!(await confirmDialog(ask, { ok: act === 'delete' ? 'Delete account' : 'OK' }))) return;
-    await php(act, { method: 'POST', body: { id: r.id } });
+    await php(call ? call[0] : act, { method: 'POST', body: { id: r.id, ...(call ? call[1] : {}) } });
     loaders.users();
   } catch (err) {
     fail(err);
   }
 });
 $('#pw-cancel').on('click', () => document.getElementById('pw-modal').close());
+$('#ban-cancel').on('click', () => document.getElementById('ban-modal').close());
+$('#ban-form').on('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await php('ban', { method: 'POST', body: { id: banTarget.id, banned: true, reason: $('#ban-reason').val() } });
+    document.getElementById('ban-modal').close();
+    loaders.users();
+  } catch (err) {
+    $('#ban-error').text(err.message);
+  }
+});
+$('#u-create').on('click', () => {
+  $('#create-name, #create-pw').val('');
+  $('#create-admin').prop('checked', false);
+  $('#create-error').text('');
+  document.getElementById('create-modal').showModal();
+});
+$('#create-cancel').on('click', () => document.getElementById('create-modal').close());
+$('#create-form').on('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await php('create', { method: 'POST', body: { username: $('#create-name').val().trim(), password: $('#create-pw').val(), admin: $('#create-admin').prop('checked') } });
+    document.getElementById('create-modal').close();
+    loaders.users();
+  } catch (err) {
+    $('#create-error').text(err.message);
+  }
+});
 $('#pw-form').on('submit', async (e) => {
   e.preventDefault();
   try {
@@ -314,11 +369,78 @@ function renderSettings(s) {
   $(`input[name=reg][value=${reg}]`).prop('checked', true);
   $('#s-reg-env').text(s.registration_env ? 'open' : 'closed');
   $('#s-reg-now').text(s.registration ? 'open' : 'closed');
-  $('#s-admins').html(s.admins.map((a) => badge(a, 'ok')).join(' ') || '—');
+  $('#s-admins').html([...s.admins_env.map((a) => badge(`${a} (env)`, 'ok')), ...s.admins_granted.map((a) => badge(a, 'ok'))].join(' ') || '—');
 }
+
+/** Bot service settings: one row per env var, with its env value, the override and the value in use. */
+function renderBotSettings(v) {
+  const rows = v.settings.map((d) => {
+    const envText = d.kind === 'secret' ? (d.env_set ? 'set' : 'not set') : d.env_value ?? `unset (default ${d.default === '' ? 'none' : d.default})`;
+    let now;
+    let edit;
+    if (d.kind === 'secret') {
+      const src = d.override === 'set' ? 'set here' : d.override === 'off' ? 'off (here)' : d.env_set ? 'from env' : 'off';
+      now = d.active ? `${badge('on', 'ok')} <span class="muted">${src}</span>` : `${badge('off')} <span class="muted">${src}</span>`;
+      edit = `<input type="password" class="s-input" placeholder="New value" autocomplete="off">
+        ${btn('s-save', 'check', 'Save this value')}${d.key === 'mcp_token' ? btn('s-gen', 'sparkles', 'Generate a random token') : ''}${btn('s-off', 'ban', 'Turn off')}`;
+    } else {
+      now = `<b>${esc(d.value === '' ? '—' : d.value)}</b>${d.override !== null ? ` <span class="muted">overridden</span>` : ''}`;
+      const val = d.override ?? '';
+      edit = `<input class="s-input" ${d.kind === 'int' ? `type="number" min="${d.min}" max="${d.max}"` : ''} value="${esc(val)}" placeholder="${esc(d.kind === 'int' ? `${d.min}–${d.max}` : 'comma-separated')}">${btn('s-save', 'check', 'Save override')}`;
+    }
+    const reset = d.override !== null ? btn('s-env', 'undo-2', 'Use env: drop the override') : '';
+    return `<tr data-key="${d.key}" data-kind="${d.kind}"><td><code>${d.env}</code><br><span class="muted">${esc(d.label)}</span></td>
+      <td class="muted">${esc(envText)}</td><td>${now}</td><td><div class="acts s-edit">${edit}${reset}</div></td></tr>`;
+  });
+  $('#bot-settings').html(`<thead><tr><th>Setting</th><th>Env</th><th>In use</th><th>Override</th></tr></thead><tbody>${rows.join('')}</tbody>`);
+  $('#bot-readonly').html(v.readonly.map((r) => `<tr><th><code>${r.env}</code></th><td>${esc(r.value || '—')}</td><td class="muted">${esc(r.why)}</td></tr>`).join(''));
+}
+
+async function saveBotSetting(key, value) {
+  renderBotSettings(await bot('settings', { method: 'POST', body: { key, value } }));
+  loaded.delete('overview');
+}
+
+$('#bot-settings').on('click', 'button[data-act]', async (e) => {
+  const tr = e.currentTarget.closest('tr');
+  const { key, kind } = tr.dataset;
+  const act = e.currentTarget.dataset.act;
+  const input = tr.querySelector('.s-input');
+  try {
+    if (act === 's-env') return await saveBotSetting(key, null);
+    if (act === 's-off') {
+      if (!(await confirmDialog(`Turn ${key === 'mcp_token' ? 'the /mcp endpoint' : 'the default library key'} off, whatever the env says?`, { ok: 'Turn off' }))) return;
+      return await saveBotSetting(key, '');
+    }
+    if (act === 's-gen') {
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      if (!(await confirmDialog('Replace the /mcp token with a new random one? MCP clients using the old token stop working.', { ok: 'Generate' }))) return;
+      await saveBotSetting(key, token);
+      showSecret('New MCP token', 'Shown once: put it in your MCP clients as "Authorization: Bearer <token>".', token);
+      return;
+    }
+    const raw = input.value.trim();
+    if (raw === '') return alertDialog(kind === 'secret' ? 'Enter a value, or use Turn off.' : 'Enter a value, or use "Use env" to drop the override.');
+    await saveBotSetting(key, kind === 'int' ? Number(raw) : raw);
+  } catch (err) {
+    fail(err);
+  }
+});
+
+function showSecret(title, help, value, link = null) {
+  $('#token-title').text(title);
+  $('#token-help').text(help);
+  $('#token-text').val(value);
+  $('#token-link').prop('hidden', !link).attr('href', link || null);
+  document.getElementById('token-modal').showModal();
+}
+
 loaders.settings = async () => {
   try {
-    renderSettings(await php('settings'));
+    const [s, b] = await Promise.all([php('settings'), bot('settings')]);
+    renderSettings(s);
+    renderBotSettings(b);
   } catch (e) {
     fail(e);
   }
@@ -332,6 +454,39 @@ $('input[name=reg]').on('change', async (e) => {
     fail(err);
   }
 });
+
+// ---------- log ----------
+loaders.log = async () => {
+  let web;
+  let botLog;
+  try {
+    [web, botLog] = await Promise.all([php('log&limit=500'), bot('log?limit=500')]);
+  } catch (e) {
+    return fail(e);
+  }
+  const rows = [...web.entries.map((e) => ({ ...e, src: 'web app' })), ...botLog.entries.map((e) => ({ ...e, src: 'bot service' }))].sort((a, b) => b.ts - a.ts);
+  if (!tables.log) {
+    tables.log = new DataTable('#audit-table', {
+      data: [],
+      pageLength: 25,
+      order: [[0, 'desc']],
+      columns: [
+        { title: 'When', data: 'ts', render: (v, t) => (t === 'display' ? fmtDate(v) : v) },
+        { title: 'Admin', data: 'admin', render: (v) => esc(v) },
+        { title: 'Action', data: 'action', render: (v) => `<code>${esc(v)}</code>` },
+        { title: 'Target', data: 'target', render: (v, t, r) => (r.action.startsWith('game.') && r.action !== 'game.delete' ? `<a href="${ROOT}?game=${esc(v)}" target="_blank" rel="noopener" class="mono">${esc(v)}</a>` : esc(v)) },
+        { title: 'Detail', data: 'detail', render: (v) => esc(v) },
+        { title: 'Where', data: 'src', render: (v) => `<span class="muted">${esc(v)}</span>` },
+      ],
+    });
+  }
+  tables.log.clear().rows.add(rows).draw();
+  const pad = (n) => String(n).padStart(2, '0');
+  const time = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+  const $log = $('#server-log').html(botLog.server.map((l) => `<span class="lvl-${l.level}">${time(l.ts)} ${esc(l.text)}</span>`).join('\n') || 'No output yet.');
+  $log.scrollTop($log[0].scrollHeight);
+};
+$('#l-reload').on('click', () => loaders.log());
 
 function debounce(fn, ms) {
   let t;
