@@ -103,7 +103,8 @@ export function initProfile({ onAvatarChange }) {
       const o = g.opponent;
       const opp = { name: o.name || (g.color === 'white' ? 'Black' : 'White'), user: o.user, kind: g.kind === 'stockfish' ? 'engine' : kindOfName(o.name) };
       const date = new Date(g.at).toLocaleDateString([], { dateStyle: 'medium' });
-      return `<div class="game-row">
+      const cls = g.outcome === 'win' ? ' won' : g.outcome === 'loss' ? ' lost' : '';
+      return `<div class="game-row${cls}">
         <div class="game-info"><div class="game-players"><span class="badge o-${esc(g.outcome)}">${OUTCOME[g.outcome] || esc(g.outcome)}</span>
           <span class="muted">as ${esc(g.color)} vs</span> ${playerHtml(opp)}</div>
           <div class="game-sub muted">${esc(date)} · ${esc(endText(g.status, g.reason))}${g.rated ? ' · Ranked' : ' · Casual'}</div></div>
