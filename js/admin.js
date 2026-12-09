@@ -75,7 +75,9 @@ loaders.overview = async () => {
       card(g.stockfish, 'vs Stockfish'), card(g.mcp, 'used via MCP'), card(o.rated_players.overall, 'rated players'),
     ].join(''));
     const pool = (p, label) => (p ? card(`${p.running}/${p.max_procs}`, `${label}: busy, ${p.queued} queued (depth ${p.max_depth}, ${p.max_ms} ms)`) : card('off', label));
-    $('#ov-engines').html(pool(o.engines, 'Game engines') + pool(o.analysis, 'Analysis engines'));
+    const fp = o.fair_play;
+    $('#ov-engines').html(pool(o.engines, 'Game engines') + pool(o.analysis, 'Analysis engines') + pool(o.scans, 'Fair-play scans')
+      + (fp ? card(fp.enabled ? fp.open : 'off', fp.enabled ? `fair-play flags to review (${fp.pending} scans waiting)` : 'fair play') : ''));
     const c = o.config;
     const rows = [
       ['Default move time', fmtMs(c.default_move_time_ms)], ['Games per IP per hour', c.create_per_hour], ['Proxy hops', c.proxy_hops],
@@ -247,6 +249,109 @@ loaders.ratings = async () => {
 $('#r-kind').on('change', () => ladders && fillRatings());
 $('#ratings-table').on('click', 'button[data-act=games]', (e) => gamesOf(tables.ratings.row(e.currentTarget.closest('tr')).data().user));
 
+// ---------- fair play ----------
+const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
+const FAIR_QUERY = {
+  open: { review: 'open' }, flagged: { flagged: '1' }, confirmed: { review: 'confirmed' }, cleared: { review: 'cleared' }, all: {},
+  pending: { status: 'pending' }, skipped: { status: 'skipped' }, error: { status: 'error' },
+};
+function fairPlayer(r) {
+  const who = r.user ? userLink(r.user, `@${r.user}`) : esc(r.name || 'Guest');
+  return `${who} <span class="muted">(${esc(r.side)})</span>${r.opponent ? `<br><span class="muted">vs ${esc(r.opponent)}</span>` : ''}`;
+}
+function fairScore(r) {
+  if (r.status !== 'done') return `${badge(r.status, r.status === 'error' ? 'bad' : '')}${r.error ? `<br><span class="muted">${esc(r.error)}</span>` : ''}`;
+  return `${badge(String(r.score), r.flagged ? 'bad' : r.score >= 50 ? 'warn' : 'ok')}${r.review ? ` ${badge(r.review, r.review === 'confirmed' ? 'bad' : 'ok')}` : ''}`;
+}
+const fairEngine = (r) => (r.engine ? `top 1 <b>${pct(r.engine.top1)}</b>, top 3 ${pct(r.engine.top3)}<br><span class="muted">ACPL ${r.engine.acpl ?? '—'} over ${r.engine.moves_scored} moves</span>` : '—');
+const fairTimes = (r) => [r.times ? `${(r.times.mean_ms / 1000).toFixed(1)} s avg, spread ${r.times.cv ?? '—'}` : '',
+  r.focus ? `left tab ${r.focus.blurs ?? 0}×, ${fmtMs(r.focus.away_ms ?? 0)}${r.focus.away_share != null ? ` (${pct(r.focus.away_share)})` : ''}` : ''].filter(Boolean).join('<br>') || '—';
+function fairActions(r) {
+  const b = [btn('f-detail', 'eye', 'Per-move details')];
+  if (r.status === 'done') {
+    if (r.review !== 'cleared') b.push(btn('f-clear', 'check', 'Clear: nothing wrong'));
+    if (r.review !== 'confirmed') b.push(btn('f-confirm', 'flag', 'Confirm: engine help'));
+    if (r.review) b.push(btn('f-reopen', 'undo-2', 'Open the review again'));
+  }
+  b.push(btn('f-scan', 'rotate-ccw', 'Scan again'));
+  if (r.voided === false) b.push(btn('f-void', 'ban', 'Void the game: drop it from ratings and stats'));
+  return `<div class="acts">${b.join('')}</div>`;
+}
+loaders.fairplay = () => {
+  if (!tables.fairplay) {
+    tables.fairplay = new DataTable('#fair-table', {
+      data: [],
+      pageLength: 50,
+      order: [[0, 'desc']],
+      rowId: (r) => `${r.game_id}-${r.side}`,
+      columns: [
+        { title: 'Scanned', data: 'updated_at', render: (v, t) => (t === 'display' ? `<span class="muted">${fmtDate(v)}</span>` : v) },
+        { title: 'Game', data: 'game_id', render: (id, t, r) => `<a href="${ROOT}?game=${id}" target="_blank" rel="noopener" class="mono">${id}</a><br><span class="muted">${esc(r.result ?? '')}${r.voided ? ' · voided' : r.rated ? ' · rated' : ''}</span>` },
+        { title: 'Player', data: null, orderable: false, render: (v, t, r) => fairPlayer(r) },
+        { title: 'Score', data: 'score', className: 'dt-right', render: (v, t, r) => (t === 'display' ? fairScore(r) : v ?? -1) },
+        { title: 'Engine', data: null, orderable: false, render: (v, t, r) => fairEngine(r) },
+        { title: 'Time / focus', data: null, orderable: false, render: (v, t, r) => fairTimes(r) },
+        { title: '', data: null, orderable: false, className: 'dt-right', render: (v, t, r) => fairActions(r) },
+      ],
+    });
+  }
+  return reloadFair();
+};
+async function reloadFair() {
+  const q = new URLSearchParams({ ...FAIR_QUERY[$('#f-view').val()], limit: 500 });
+  const user = $('#f-user').val().trim();
+  if (user) q.set('user', user);
+  try {
+    const d = await bot(`anticheat?${q}`);
+    const s = d.stats;
+    $('#f-stats').html(s.enabled
+      ? `Flag from score <b>${s.flag_score}</b>. ${s.open} flag${s.open === 1 ? '' : 's'} to review, ${s.flagged} flagged in all; ${s.done} scored, ${s.skipped} too short, ${s.pending} waiting, ${s.error} failed.`
+      : `Fair play is <b>off</b> (<code>ANTICHEAT_ENABLED</code>): finished games are not queued. ${s.flagged} flagged earlier.`);
+    tables.fairplay.clear().rows.add(d.reports).draw();
+  } catch (e) {
+    fail(e);
+  }
+}
+$('#f-view').on('change', () => reloadFair());
+$('#f-user').on('input', debounce(() => reloadFair(), 350));
+$('#f-reload').on('click', () => reloadFair());
+$('#fair-close').on('click', () => document.getElementById('fair-modal').close());
+
+async function fairDetail(id, side) {
+  const g = await bot(`anticheat/${id}`);
+  $('#fair-title').text(`Fair play: game ${id}`);
+  const html = g.sides.map((r) => {
+    const moves = (r.moves || []).map((m) => `<span class="badge ${m.rank === 1 ? 'warn' : m.rank ? '' : 'ok'}" title="ply ${m.ply}: ${m.rank ? `engine choice #${m.rank}` : 'not in the top 3'}, lost ${m.loss} cp">${m.ply}:${m.rank || '–'}/${m.loss}</span>`).join(' ');
+    return `<h3${r.side === side ? '' : ' class="muted"'}>${fairPlayer(r)} ${fairScore(r)}</h3><p>${fairEngine(r)}</p><p>${fairTimes(r)}</p>
+      ${r.note ? `<p>Note${r.reviewer ? ` by ${esc(r.reviewer)}` : ''}: ${esc(r.note)}</p>` : ''}
+      ${moves ? `<p class="muted">Per move: ply:engine rank/centipawns lost (– = not in the engine's top 3).</p><p>${moves}</p>` : ''}`;
+  }).join('<hr>');
+  $('#fair-body').html(html || '<p>No report yet.</p>');
+  document.getElementById('fair-modal').showModal();
+}
+
+$('#fair-table').on('click', 'button[data-act]', async (e) => {
+  const r = tables.fairplay.row(e.currentTarget.closest('tr')).data();
+  const act = e.currentTarget.dataset.act;
+  try {
+    if (act === 'f-detail') return await fairDetail(r.game_id, r.side);
+    if (act === 'f-scan') await bot(`anticheat/${r.game_id}/scan`, { method: 'POST', body: {} });
+    else if (act === 'f-void') {
+      if (!(await confirmDialog(`Void game ${r.game_id}? It stays on record but no longer counts for ratings and stats.`, { ok: 'Void' }))) return;
+      await bot(`games/${r.game_id}/void`, { method: 'POST', body: { voided: true } });
+      loaded.delete('ratings');
+      loaded.delete('games');
+    } else {
+      const review = { 'f-clear': 'cleared', 'f-confirm': 'confirmed', 'f-reopen': null }[act];
+      await bot(`anticheat/${r.game_id}/review`, { method: 'POST', body: { side: r.side, review } });
+    }
+    await reloadFair();
+    loaded.delete('overview');
+  } catch (err) {
+    fail(err);
+  }
+});
+
 // ---------- users ----------
 let me = null;
 loaders.users = async () => {
@@ -415,6 +520,9 @@ function renderBotSettings(v) {
       now = d.active ? `${badge('on', 'ok')} <span class="muted">${src}</span>` : `${badge('off')} <span class="muted">${src}</span>`;
       edit = `<input type="password" class="s-input" placeholder="New value" autocomplete="off">
         ${btn('s-save', 'check', 'Save this value')}${d.key === 'mcp_token' ? btn('s-gen', 'sparkles', 'Generate a random token') : ''}${btn('s-off', 'ban', 'Turn off')}`;
+    } else if (d.kind === 'bool') {
+      now = `${d.value ? badge('on', 'ok') : badge('off')}${d.override !== null ? ` <span class="muted">overridden</span>` : ''}`;
+      edit = `<label class="s-bool"><input type="checkbox" class="s-input"${(d.override ?? d.value) ? ' checked' : ''}> on</label>${btn('s-save', 'check', 'Save override')}`;
     } else {
       now = `<b>${esc(d.value === '' ? '—' : d.value)}</b>${d.override !== null ? ` <span class="muted">overridden</span>` : ''}`;
       const val = d.override ?? '';
@@ -452,6 +560,7 @@ $('#bot-settings').on('click', 'button[data-act]', async (e) => {
       showSecret('New MCP token', 'Shown once: put it in your MCP clients as "Authorization: Bearer <token>".', token);
       return;
     }
+    if (kind === 'bool') return await saveBotSetting(key, input.checked);
     const raw = input.value.trim();
     if (raw === '') return alertDialog(kind === 'secret' ? 'Enter a value, or use Turn off.' : 'Enter a value, or use "Use env" to drop the override.');
     await saveBotSetting(key, kind === 'int' ? Number(raw) : raw);

@@ -1619,6 +1619,32 @@ function netPlaying() {
   return !!remote?.side && remote.server?.status === 'ongoing';
 }
 
+// ---------- fair play: tell the server when the player leaves the tab while on move (only when the server asks: fair_play.focus) ----------
+const away = { since: 0, blurs: 0, ms: 0 };
+const onMove = () => netPlaying() && !!remote.server.fair_play?.focus && remote.server.turn?.[0] === remote.side;
+function leftTab() {
+  if (away.since || !onMove()) return;
+  away.since = Date.now();
+  away.blurs++;
+}
+function flushFocus() {
+  if (away.since) {
+    away.ms += Date.now() - away.since;
+    away.since = document.hidden || !document.hasFocus() ? Date.now() : 0; // still away (page closing): keep counting from now
+  }
+  if (!remote?.token || (!away.blurs && !away.ms)) return;
+  const body = JSON.stringify({ token: remote.token, blurs: away.blurs, away_ms: Math.round(away.ms) });
+  away.blurs = 0;
+  away.ms = 0;
+  const url = new URL(`../api/games/${remote.id}/focus`, import.meta.url);
+  const blob = new Blob([body], { type: 'application/json' });
+  if (!navigator.sendBeacon?.(url, blob)) fetch(url, { method: 'POST', body: blob, keepalive: true }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => (document.hidden ? leftTab() : flushFocus()));
+window.addEventListener('blur', leftTab);
+window.addEventListener('focus', flushFocus);
+window.addEventListener('pagehide', flushFocus);
+
 /** Side the in-browser Stockfish plays in this game, if any. */
 const netEngineSide = () => (remote?.engineToken && remote.side ? opposite(remote.side) : null);
 

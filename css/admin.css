@@ -67,6 +67,8 @@ table.settings-table th { text-align: left; color: var(--muted); font-weight: 60
 table.settings-table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .s-edit { align-items: center; }
 .s-edit .s-input { width: 160px; padding: 4px 6px; }
+.s-edit .s-bool { display: inline-flex; align-items: center; gap: 6px; width: 160px; }
+.s-edit .s-bool .s-input { width: auto; }
 .server-log { max-height: 420px; overflow: auto; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
 .server-log .lvl-error { color: #c62828; }
 .server-log .lvl-warn { color: #b8661a; }

@@ -57,6 +57,7 @@
         <button type="button" role="tab" data-tab="games"><i data-icon="swords"></i><span class="lbl">Games</span></button>
         <button type="button" role="tab" data-tab="ratings"><i data-icon="trophy"></i><span class="lbl">Ratings</span></button>
         <button type="button" role="tab" data-tab="users"><i data-icon="users"></i><span class="lbl">Users</span></button>
+        <button type="button" role="tab" data-tab="fairplay"><i data-icon="flag"></i><span class="lbl">Fair play</span></button>
         <button type="button" role="tab" data-tab="settings"><i data-icon="settings"></i><span class="lbl">Settings</span></button>
         <button type="button" role="tab" data-tab="log"><i data-icon="scroll-text"></i><span class="lbl">Log</span></button>
       </nav>
@@ -107,6 +108,31 @@
           <button type="button" id="u-create"><i data-icon="user-plus"></i><span class="lbl">Create user</span></button>
         </div>
         <table id="users-table" class="display compact" style="width:100%"></table>
+      </section>
+
+      <section class="admin-pane" data-pane="fairplay" hidden>
+        <div class="admin-filters">
+          <label>Show
+            <select id="f-view">
+              <option value="open">Flagged, not reviewed</option>
+              <option value="flagged">All flagged</option>
+              <option value="confirmed">Confirmed</option>
+              <option value="cleared">Cleared</option>
+              <option value="all">All reports</option>
+              <option value="pending">Waiting for a scan</option>
+              <option value="skipped">Skipped (too short)</option>
+              <option value="error">Failed</option>
+            </select>
+          </label>
+          <label>Player account <input id="f-user" placeholder="username" maxlength="24" autocomplete="off"></label>
+          <button type="button" id="f-reload"><i data-icon="rotate-ccw"></i><span class="lbl">Reload</span></button>
+        </div>
+        <p id="f-stats" class="hint-text"></p>
+        <p class="hint-text">Every finished human game is compared with Stockfish after it ends: <b>top 1</b> = share of moves that were the engine's first choice,
+          <b>ACPL</b> = average centipawn loss, plus how even the think times were and how long the player left the tab while on move.
+          The score (0–100) only says where to look: strong players can score high in short or one-sided games. Clear or confirm each flag; voiding and bans stay manual.
+          Settings: <code>ANTICHEAT_*</code> under Settings.</p>
+        <table id="fair-table" class="display compact" style="width:100%"></table>
       </section>
 
       <section class="admin-pane" data-pane="settings" hidden>
@@ -170,6 +196,14 @@
         <button type="button" id="ban-cancel"><i data-icon="x"></i><span class="lbl">Cancel</span></button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="fair-modal" class="apikey-dialog">
+    <h2 id="fair-title">Fair-play report</h2>
+    <div id="fair-body"></div>
+    <div class="buttons one">
+      <button type="button" id="fair-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
+    </div>
   </dialog>
 
   <dialog id="token-modal" class="apikey-dialog">

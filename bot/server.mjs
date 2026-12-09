@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Chess, DEFAULT_POSITION, validateFen } from '../vendor/chess.js/chess.js';
 import { enginePool } from './engine.mjs';
+import { scanMoves, timeStats, scoreSide } from './anticheat.mjs';
 import { mcpServer, libraryFetch, SUPPORTED, META_VERSION, E as RPC } from './mcp-core.mjs';
 
 // Recent console output, for the admin page's Log tab (docker logs has the rest).
@@ -225,6 +226,28 @@ if (db.prepare('PRAGMA user_version').get().user_version < 15) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 16) {
+  // Fair play. move_times: ms each played ply took (space-separated, custom start history not included).
+  // focus: {"w":{"blurs":n,"away_ms":n},"b":…} = how often / how long a side left the tab while on move (reported by the browser).
+  // anticheat: one row per human side of a finished game, scored after the game (see bot/anticheat.mjs).
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN move_times TEXT NOT NULL DEFAULT '';
+    ALTER TABLE games ADD COLUMN focus TEXT NOT NULL DEFAULT '{}';
+    CREATE TABLE anticheat (
+      game_id TEXT NOT NULL, side TEXT NOT NULL, user TEXT COLLATE NOCASE, name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending', error TEXT,
+      moves_scored INTEGER, top1 REAL, top3 REAL, acpl REAL, t_n INTEGER, t_mean_ms REAL, t_cv REAL, blurs INTEGER, away_ms INTEGER, away_share REAL,
+      score INTEGER, flagged INTEGER NOT NULL DEFAULT 0, detail TEXT,
+      review TEXT, reviewer TEXT, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (game_id, side)
+    );
+    CREATE INDEX anticheat_status ON anticheat(status);
+    CREATE INDEX anticheat_user ON anticheat(user);
+    PRAGMA user_version = 16;
+    COMMIT;
+  `);
+}
 // ---------- settings ----------
 // Every runtime setting comes from its env var, unless the admin page stored an override in the settings table.
 // Secrets (MCP_TOKEN, MCP_LIBRARY_KEY) are never sent back; an empty override turns them off.
@@ -248,6 +271,16 @@ const SETTINGS = [
   { key: 'analysis_max_procs', env: 'BOT_ANALYSIS_MAX_PROCS', kind: 'int', min: 0, max: 32, def: 1, label: 'Stockfish processes for MCP analyze_position (0 = tool off)' },
   { key: 'analysis_max_depth', env: 'BOT_ANALYSIS_MAX_DEPTH', kind: 'int', min: 1, max: 60, def: 22, label: 'Search depth cap for analysis' },
   { key: 'analysis_max_ms', env: 'BOT_ANALYSIS_MAX_MS', kind: 'int', min: 100, max: 60_000, def: 5_000, label: 'Time per analysis (ms)' },
+  { key: 'anticheat_enabled', env: 'ANTICHEAT_ENABLED', kind: 'bool', def: true, label: 'Fair play: scan finished human games and flag suspicious ones for review' },
+  { key: 'anticheat_engine', env: 'ANTICHEAT_ENGINE', kind: 'bool', def: true, label: 'Fair play: compare moves with Stockfish (match rate, centipawn loss)' },
+  { key: 'anticheat_move_times', env: 'ANTICHEAT_MOVE_TIMES', kind: 'bool', def: true, label: 'Fair play: count suspiciously even think times' },
+  { key: 'anticheat_focus', env: 'ANTICHEAT_FOCUS', kind: 'bool', def: true, label: 'Fair play: browsers report leaving the tab while on move' },
+  { key: 'anticheat_block_live_analysis', env: 'ANTICHEAT_BLOCK_LIVE_ANALYSIS', kind: 'bool', def: true, label: 'Fair play: MCP analyze_position refuses ongoing games with a human side' },
+  { key: 'anticheat_max_procs', env: 'ANTICHEAT_MAX_PROCS', kind: 'int', min: 0, max: 8, def: 1, label: 'Stockfish processes for fair-play scans (0 = scans wait)' },
+  { key: 'anticheat_depth', env: 'ANTICHEAT_DEPTH', kind: 'int', min: 6, max: 30, def: 14, label: 'Search depth of fair-play scans' },
+  { key: 'anticheat_min_moves', env: 'ANTICHEAT_MIN_MOVES', kind: 'int', min: 5, max: 100, def: 10, label: 'Fair play: own moves (after the opening) a side needs to be scored' },
+  { key: 'anticheat_skip_opening', env: 'ANTICHEAT_SKIP_OPENING', kind: 'int', min: 0, max: 60, def: 16, label: 'Fair play: opening plies left out of the scan' },
+  { key: 'anticheat_flag_score', env: 'ANTICHEAT_FLAG_SCORE', kind: 'int', min: 1, max: 100, def: 75, label: 'Fair play: score (0-100) from which a side is flagged for review' },
   { key: 'mcp_allowed_origins', env: 'MCP_ALLOWED_ORIGINS', kind: 'list', def: '', label: 'Browser origins allowed to call /mcp (comma-separated)' },
   { key: 'mcp_token', env: 'MCP_TOKEN', kind: 'secret', min: 16, def: '', label: 'Bearer token for /mcp (off = /mcp is 404)' },
   { key: 'mcp_library_key', env: 'MCP_LIBRARY_KEY', kind: 'secret', pattern: /^ck_[A-Za-z0-9_-]{43}$/, def: '', label: 'Default web-app API key for the MCP library tools (ck_…)' },
@@ -265,6 +298,11 @@ function parseSetting(d, raw) {
     const n = typeof raw === 'number' ? raw : /^\s*-?\d+\s*$/.test(String(raw)) ? Number.parseInt(raw, 10) : NaN;
     if (!Number.isInteger(n) || n < d.min || n > d.max) throw bad(`a whole number from ${d.min} to ${d.max}`);
     return n;
+  }
+  if (d.kind === 'bool') {
+    const v = typeof raw === 'boolean' ? raw : { true: true, false: false, 1: true, 0: false, on: true, off: false, yes: true, no: false }[String(raw).trim().toLowerCase()];
+    if (v === undefined) throw bad('true or false');
+    return v;
   }
   if (typeof raw !== 'string' || raw.length > 2000) throw bad('text expected');
   const v = raw.trim();
@@ -286,7 +324,8 @@ const envSetting = (d) => {
     return undefined;
   }
 };
-const overrides = new Map(qs.all.all().filter((r) => SETTING[r.key]).map((r) => [r.key, SETTING[r.key].kind === 'int' ? +r.value : r.value]));
+const stored = (d, v) => (d.kind === 'int' ? +v : d.kind === 'bool' ? v === 'true' : v);
+const overrides = new Map(qs.all.all().filter((r) => SETTING[r.key]).map((r) => [r.key, stored(SETTING[r.key], r.value)]));
 /** Effective settings: override, else env, else default. Read through cfg everywhere; applySettings() pushes changes to the pools. */
 const cfg = {};
 function computeSettings() {
@@ -335,10 +374,15 @@ const engines = enginePool({ maxProcs: cfg.engine_max_procs, maxDepth: cfg.engin
 // Engines for the MCP analyze_position tool: a pool of their own, so analysis never delays engine moves in live games.
 // analysis_max_procs 0 turns the tool off.
 const analysers = enginePool({ maxProcs: cfg.analysis_max_procs, maxDepth: cfg.analysis_max_depth, maxMs: cfg.analysis_max_ms, hash: 64 });
+// Engines for fair-play scans of finished games: their own pool too, so scans never slow live games or analysis.
+const SCAN_MS = 1000;
+const scanners = enginePool({ maxProcs: cfg.anticheat_max_procs, maxDepth: cfg.anticheat_depth, maxMs: SCAN_MS, hash: 32 });
 function applySettings() {
   engines.configure({ maxProcs: cfg.engine_max_procs, maxDepth: cfg.engine_max_depth, maxMs: cfg.engine_max_ms });
   analysers.configure({ maxProcs: cfg.analysis_max_procs, maxDepth: cfg.analysis_max_depth, maxMs: cfg.analysis_max_ms });
+  scanners.configure({ maxProcs: cfg.anticheat_max_procs, maxDepth: cfg.anticheat_depth, maxMs: SCAN_MS });
   server.requestTimeout = cfg.wait_ms + 30_000;
+  scanPump();
 }
 
 const q = {
@@ -349,7 +393,8 @@ const q = {
   get: db.prepare('SELECT * FROM games WHERE id = ?'),
   ongoing: db.prepare(`SELECT * FROM games WHERE status = 'ongoing'`),
   save: db.prepare(`UPDATE games SET moves = ?, status = ?, result = ?, reason = ?, last_move_at = ?, deadline_at = ?, white_ms = ?, black_ms = ?, joined_at = ?,
-    draw_offer = ?, takeback_offer = ?, takeback_kind = ?, casual_offer = ?, rated = ? WHERE id = ?`),
+    draw_offer = ?, takeback_offer = ?, takeback_kind = ?, casual_offer = ?, rated = ?, move_times = ? WHERE id = ?`),
+  focus: db.prepare('UPDATE games SET focus = ? WHERE id = ?'),
   byHash: db.prepare('SELECT id FROM games WHERE white_hash = ? OR black_hash = ? LIMIT 1'),
   setAnalysis: db.prepare('UPDATE games SET analysis = ?, rated = ? WHERE id = ?'),
   markMcp: db.prepare('UPDATE games SET mcp = 1 WHERE id = ? AND mcp = 0'),
@@ -505,7 +550,7 @@ function engineAnswer(g) {
 
 function persist(g) {
   const r = g.row;
-  q.save.run(r.moves, r.status, r.result, r.reason, r.last_move_at, r.deadline_at, r.white_ms, r.black_ms, r.joined_at, r.draw_offer, r.takeback_offer, r.takeback_offer ? r.takeback_kind : null, r.casual_offer, r.rated, r.id);
+  q.save.run(r.moves, r.status, r.result, r.reason, r.last_move_at, r.deadline_at, r.white_ms, r.black_ms, r.joined_at, r.draw_offer, r.takeback_offer, r.takeback_offer ? r.takeback_kind : null, r.casual_offer, r.rated, r.move_times, r.id);
 }
 
 function finish(g, status, result, reason) {
@@ -515,6 +560,7 @@ function finish(g, status, result, reason) {
   clearTimeout(g.timer);
   live.delete(g.row.id);
   ratingsCache = null; // the ladders change with it
+  queueScan(g.row);
 }
 
 /** Outcome after a move, or null if the game goes on. */
@@ -644,6 +690,7 @@ function state(g) {
     login_required: needsLogin(r), // ranked: a side that is neither an account nor Stockfish can't move (see gate())
     host: SIDE[hostSide(r)] ?? null, // side of the account that created the game: it may make the game casual (casual())
     rules_changeable: r.agent === 1,
+    fair_play: { focus: cfg.anticheat_enabled && cfg.anticheat_focus }, // browsers report leaving the tab while on move (POST …/focus)
     agent: r.agent === 1, // created by an MCP agent: a finished game (not on time/abort) can be reopened by a takeback request
     server_now: Date.now(),
     created_at: r.created_at,
@@ -1346,6 +1393,7 @@ function applyMove(g, uci) {
     throw err(409, 'game_over', `Game is over (${r.status}, ${r.result})`);
   }
   const mover = g.chess.turn();
+  const thought = now - (r.last_move_at ?? r.joined_at ?? r.created_at);
   if (clockRunning(g)) r[`${SIDE[mover]}_ms`] = timeLeft(g, mover, now) + r.increment_ms;
   g.chess.move(fromUci(uci));
   g.gen++;
@@ -1354,6 +1402,7 @@ function applyMove(g, uci) {
   r.takeback_offer = null;
   r.casual_offer = null; // the game has started: it stays as it is
   r.moves = r.moves ? `${r.moves} ${uci}` : uci;
+  r.move_times = r.move_times ? `${r.move_times} ${thought}` : String(thought);
   r.last_move_at = now;
   r.deadline_at = clockRunning(g) ? now + r[`${SIDE[g.chess.turn()]}_ms`] : firstMovePhase(g) ? firstDeadline(r, now) : now + r.move_time_ms;
   const end = outcome(g.chess);
@@ -1383,6 +1432,7 @@ function undo(g, n) {
   const moves = r.moves.split(' ');
   r.moves = moves.slice(0, moves.length - n).join(' ');
   g.chess = replay(r);
+  r.move_times = r.move_times.split(' ').filter(Boolean).slice(0, played(g)).join(' ');
   g.gen++;
   r.draw_offer = null;
   r.takeback_offer = null;
@@ -1620,6 +1670,217 @@ function waitFor(g, since, side, signal, ms) {
   });
 }
 
+// ---------- fair play (anti-cheat) ----------
+// Finished games get one row per human side in "anticheat"; a worker scans them one by one through the scanners pool.
+// Scores only flag games for an admin to review (admin page → Fair play, or the admin MCP tools); nothing happens on its own.
+const AC_REVIEW = ['cleared', 'confirmed'];
+const qac = {
+  queue: db.prepare(`INSERT INTO anticheat (game_id, side, user, name, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)
+    ON CONFLICT(game_id, side) DO UPDATE SET user = excluded.user, name = excluded.name, status = 'pending', error = NULL, updated_at = excluded.updated_at`),
+  next: db.prepare(`SELECT * FROM anticheat WHERE status = 'pending' ORDER BY updated_at LIMIT 40`),
+  pending: db.prepare(`SELECT COUNT(*) AS n FROM anticheat WHERE status = 'pending'`),
+  done: db.prepare(`UPDATE anticheat SET status = ?, error = ?, moves_scored = ?, top1 = ?, top3 = ?, acpl = ?, t_n = ?, t_mean_ms = ?, t_cv = ?, blurs = ?, away_ms = ?,
+    away_share = ?, score = ?, flagged = ?, detail = ?, updated_at = ? WHERE game_id = ? AND side = ? AND status = 'pending'`),
+  get: db.prepare('SELECT * FROM anticheat WHERE game_id = ? ORDER BY side DESC'),
+  one: db.prepare('SELECT * FROM anticheat WHERE game_id = ? AND side = ?'),
+  review: db.prepare('UPDATE anticheat SET review = ?, reviewer = ?, note = ?, updated_at = ? WHERE game_id = ? AND side = ?'),
+  player: db.prepare(`SELECT COUNT(*) AS games, SUM(status = 'done') AS scored, AVG(CASE WHEN status = 'done' THEN score END) AS avg_score,
+    MAX(score) AS max_score, SUM(flagged) AS flagged, SUM(review = 'confirmed') AS confirmed, SUM(review = 'cleared') AS cleared,
+    AVG(top1) AS top1, AVG(acpl) AS acpl, SUM(blurs) AS blurs, SUM(away_ms) AS away_ms FROM anticheat WHERE user = ?`),
+  stats: db.prepare(`SELECT COUNT(*) AS total, SUM(status = 'pending') AS pending, SUM(status = 'done') AS done, SUM(status = 'skipped') AS skipped,
+    SUM(status = 'error') AS error, SUM(flagged = 1) AS flagged, SUM(flagged = 1 AND review IS NULL) AS open FROM anticheat`),
+};
+
+/** Sides of a game worth scanning: played by a person (not Stockfish, a bot account or an MCP agent's unbound side). */
+function humanSides(r) {
+  return ['w', 'b'].filter((c) => r.engine_side !== c && r.client_engine_side !== c && r[`${SIDE[c]}_bot`] !== 1 && (r.agent !== 1 || r[`${SIDE[c]}_user`]));
+}
+
+/** After a game ends (finish()): queue its human sides. Aborted, voided and engine-assisted games are left out. */
+function queueScan(r, force = false) {
+  if (!force && (!cfg.anticheat_enabled || r.status === 'aborted' || r.voided === 1 || r.analysis === 1 || r.eval_bar === 1)) return 0;
+  const sides = humanSides(r);
+  const now = Date.now();
+  for (const c of sides) qac.queue.run(r.id, c, r[`${SIDE[c]}_user`] || null, r[`${SIDE[c]}_name`] || '', now, now);
+  if (sides.length) setImmediate(scanPump);
+  return sides.length;
+}
+
+const busy = new Set(); // "game_id:side" being scanned now
+let scanning = 0;
+/** Start scans while there are pending rows and scanner processes free (anticheat_max_procs at a time). */
+function scanPump() {
+  if (!cfg.anticheat_enabled) return;
+  while (scanning < cfg.anticheat_max_procs) {
+    const row = qac.next.all().find((a) => !busy.has(`${a.game_id}:${a.side}`));
+    if (!row) return;
+    const key = `${row.game_id}:${row.side}`;
+    busy.add(key);
+    scanning++;
+    scanSide(row)
+      .catch((e) => {
+        console.error(`fair-play scan of ${row.game_id} ${SIDE[row.side]} failed:`, e.message);
+        qac.done.run('error', String(e.message).slice(0, 200), null, null, null, null, null, null, null, null, null, null, null, 0, null, Date.now(), row.game_id, row.side);
+      })
+      .finally(() => {
+        busy.delete(key);
+        scanning--;
+        scanPump();
+      });
+  }
+}
+
+/** Scan one side of a finished game and store its numbers. */
+async function scanSide(a) {
+  const r = q.get.get(a.game_id);
+  const end = (status, error = null) => qac.done.run(status, error, null, null, null, null, null, null, null, null, null, null, null, 0, null, Date.now(), a.game_id, a.side);
+  if (!r) return end('error', 'game deleted');
+  const moves = r.moves ? r.moves.split(' ') : [];
+  const startPly = r.start_ply || 0;
+  const from = startPly + cfg.anticheat_skip_opening;
+  // Own plies (0-based index into moves) from `from` on: who moves at ply i depends on the start position's side to move.
+  const first = (r.start_fen || DEFAULT_POSITION).split(' ')[1] === 'b' ? 'b' : 'w';
+  const mine = (i) => ((i % 2 === 0) === (first === a.side));
+  const own = moves.map((_, i) => i).filter((i) => i >= from && mine(i));
+  if (own.length < cfg.anticheat_min_moves) return end('skipped', `${own.length} own moves after the opening (needs ${cfg.anticheat_min_moves})`);
+  const eng = cfg.anticheat_engine
+    ? await scanMoves(scanners, { startFen: r.start_fen || DEFAULT_POSITION, moves, side: a.side, from, depth: cfg.anticheat_depth, ms: SCAN_MS })
+    : { scored: 0, top1: null, top3: null, acpl: null, detail: [] };
+  // move_times[k] = time of ply startPly + k; the first move of each side (waiting for the opponent to join) is not counted.
+  const mt = r.move_times ? r.move_times.split(' ').map(Number) : [];
+  const times = own.filter((i) => i - startPly >= 2 && i - startPly < mt.length).map((i) => mt[i - startPly]);
+  const t = timeStats(times);
+  const useTimes = cfg.anticheat_move_times && t.n >= cfg.anticheat_min_moves;
+  let focus = {};
+  try {
+    focus = JSON.parse(r.focus || '{}')[a.side] || {};
+  } catch { /* old or broken value: no focus data */ }
+  const blurs = focus.blurs ?? null;
+  const away = focus.away_ms ?? null;
+  const ownMs = own.filter((i) => i - startPly < mt.length).reduce((s, i) => s + mt[i - startPly], 0);
+  const awayShare = cfg.anticheat_focus && away != null && ownMs > 0 ? Math.min(1, away / ownMs) : null;
+  if (cfg.anticheat_engine && eng.scored < cfg.anticheat_min_moves) return end('skipped', `${eng.scored} moves in balanced positions (needs ${cfg.anticheat_min_moves})`);
+  const score = scoreSide({ top1: eng.top1, acpl: eng.acpl, cv: useTimes ? t.cv : null, awayShare });
+  const round = (x, n = 3) => (x == null ? null : Math.round(x * 10 ** n) / 10 ** n);
+  qac.done.run('done', null, eng.scored, round(eng.top1), round(eng.top3), round(eng.acpl, 1), t.n, round(t.mean, 0), round(t.cv), blurs, away, round(awayShare),
+    score, score >= cfg.anticheat_flag_score ? 1 : 0, JSON.stringify(eng.detail), Date.now(), a.game_id, a.side);
+  if (score >= cfg.anticheat_flag_score) console.log(`fair play: flagged ${a.game_id} ${SIDE[a.side]} (${a.user || a.name || 'guest'}), score ${score}`);
+}
+
+/** POST /api/games/<id>/focus {token, blurs, away_ms}: the browser reports time spent away from the tab while it was on move. */
+function reportFocus(g, body) {
+  const side = authSide(g, body.token);
+  if (!cfg.anticheat_enabled || !cfg.anticheat_focus) return state(g);
+  const r = g.row;
+  // Reports may come right after the game ended (pagehide); not much later.
+  if (r.status !== 'ongoing' && Date.now() - (r.last_move_at ?? r.created_at) > 120_000) return state(g);
+  const blurs = Number.isInteger(body.blurs) ? Math.min(50, Math.max(0, body.blurs)) : 0;
+  const away = Number.isInteger(body.away_ms) ? Math.min(3_600_000, Math.max(0, body.away_ms)) : 0;
+  if (!blurs && !away) return state(g);
+  let f;
+  try {
+    f = JSON.parse(r.focus || '{}');
+  } catch {
+    f = {};
+  }
+  const cur = f[side] || { blurs: 0, away_ms: 0 };
+  f[side] = { blurs: cur.blurs + blurs, away_ms: cur.away_ms + away };
+  r.focus = JSON.stringify(f);
+  q.focus.run(r.focus, r.id);
+  return state(g);
+}
+
+/** One anticheat row for admins (REST and MCP). detail: include the per-move list. */
+function acView(a, detail = false) {
+  const g = q.get.get(a.game_id);
+  return {
+    game_id: a.game_id, side: SIDE[a.side], user: a.user || null, name: a.name || null,
+    opponent: g ? (g[`${SIDE[a.side === 'w' ? 'b' : 'w']}_user`] || g[`${SIDE[a.side === 'w' ? 'b' : 'w']}_name`] || null) : null,
+    result: g?.result ?? null, game_status: g?.status ?? null, rated: g ? g.rated === 1 && g.voided === 0 : null, voided: g ? g.voided === 1 : null,
+    status: a.status, error: a.error, score: a.score, flagged: a.flagged === 1,
+    engine: a.moves_scored == null ? null : { moves_scored: a.moves_scored, top1: a.top1, top3: a.top3, acpl: a.acpl },
+    times: a.t_n ? { moves: a.t_n, mean_ms: a.t_mean_ms, cv: a.t_cv } : null,
+    focus: a.blurs == null && a.away_ms == null ? null : { blurs: a.blurs, away_ms: a.away_ms, away_share: a.away_share },
+    review: a.review, reviewer: a.reviewer, note: a.note,
+    created_at: a.created_at, updated_at: a.updated_at,
+    ...(detail && a.detail ? { moves: JSON.parse(a.detail).map(([ply, rank, loss]) => ({ ply, rank, loss })) } : {}),
+  };
+}
+
+/** Reports, newest first. flagged: only flagged; review: 'open' (flagged, not reviewed) | 'cleared' | 'confirmed'; user; status. */
+function acList({ flagged = false, review = null, user = null, status = null, before = 0, limit = 50 } = {}) {
+  const where = ['1'];
+  const args = { limit: Math.min(500, Math.max(1, limit | 0 || 50)) };
+  if (before | 0) args.before = before | 0;
+  if (flagged) where.push('flagged = 1');
+  if (review === 'open') where.push('flagged = 1 AND review IS NULL');
+  else if (review) {
+    if (!AC_REVIEW.includes(review)) throw err(400, 'invalid_review', '"review" must be open, cleared or confirmed');
+    where.push('review = :review');
+    args.review = review;
+  }
+  if (user) {
+    where.push('user = :user');
+    args.user = String(user);
+  }
+  if (status) {
+    if (!['pending', 'done', 'skipped', 'error'].includes(status)) throw err(400, 'invalid_status', '"status" must be pending, done, skipped or error');
+    where.push('status = :status');
+    args.status = status;
+  }
+  if (args.before) where.push('updated_at < :before'); // node:sqlite refuses named parameters the statement doesn't use
+  const rows = db.prepare(`SELECT * FROM anticheat WHERE ${where.join(' AND ')} ORDER BY updated_at DESC LIMIT :limit`).all(args);
+  return { stats: acStats(), reports: rows.map((a) => acView(a)) };
+}
+
+function acStats() {
+  const s = qac.stats.get();
+  return { ...Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v ?? 0])), scanning, enabled: cfg.anticheat_enabled, flag_score: cfg.anticheat_flag_score };
+}
+
+/** Both sides of one game, with per-move detail. */
+function acGame(id) {
+  if (!ID_RE.test(id || '') || !q.get.get(id)) throw err(404, 'not_found', `No game with id "${id}"`);
+  return { game_id: id, sides: qac.get.all(id).map((a) => acView(a, true)) };
+}
+
+/** Totals for one account over its scanned games, plus its latest reports. */
+function acPlayer(user) {
+  if (!USER_RE.test(user || '')) throw err(400, 'invalid_user', '"user" must be a username');
+  const p = qac.player.get(user);
+  const round = (x, n = 3) => (x == null ? null : Math.round(x * 10 ** n) / 10 ** n);
+  return {
+    user, games: p.games, scored: p.scored ?? 0, avg_score: round(p.avg_score, 1), max_score: p.max_score, flagged: p.flagged ?? 0,
+    confirmed: p.confirmed ?? 0, cleared: p.cleared ?? 0, avg_top1: round(p.top1), avg_acpl: round(p.acpl, 1), blurs: p.blurs ?? 0, away_ms: p.away_ms ?? 0,
+    recent: acList({ user, limit: 20 }).reports,
+  };
+}
+
+/** Admin verdict on one side: 'cleared', 'confirmed' or null (open again). */
+function acReview(admin, id, sideName, review, note) {
+  const side = SIDE_CODE[sideName];
+  if (!side) throw err(400, 'invalid_side', '"side" must be "white" or "black"');
+  if (review !== null && !AC_REVIEW.includes(review)) throw err(400, 'invalid_review', '"review" must be cleared, confirmed or null');
+  if (note != null && (typeof note !== 'string' || note.length > 500)) throw err(400, 'invalid_note', '"note" must be text up to 500 chars');
+  if (!qac.one.get(id, side)) throw err(404, 'not_found', `No fair-play report for ${sideName} in game ${id}`);
+  qac.review.run(review, review ? admin : null, note ?? null, Date.now(), id, side);
+  audit(admin, `fairplay.${review ?? 'reopen'}`, id, `${sideName}${note ? `: ${note}` : ''}`);
+  return acView(qac.one.get(id, side), true);
+}
+
+/** Scan a game again (or for the first time), whatever the settings say about queueing. */
+function acRescan(admin, id) {
+  const r = ID_RE.test(id || '') ? q.get.get(id) : null;
+  if (!r) throw err(404, 'not_found', `No game with id "${id}"`);
+  if (r.status === 'ongoing') throw err(409, 'ongoing', 'The game is still on: it is scanned when it ends');
+  if (!queueScan(r, true)) throw err(409, 'no_human_side', 'No side of this game is played by a person');
+  audit(admin, 'fairplay.scan', id);
+  return acGame(id);
+}
+
+/** Fair-play settings (anticheat_*), for the admin MCP tool. */
+const acSettings = () => SETTINGS.filter((d) => d.key.startsWith('anticheat_')).map((d) => ({ key: d.key, env: d.env, kind: d.kind, label: d.label, min: d.min ?? null, max: d.max ?? null, value: cfg[d.key], overridden: overrides.has(d.key) }));
+
 // ---------- MCP over Streamable HTTP (POST /mcp), same tools as bot/mcp.mjs, game logic in-process ----------
 const MCP_WAIT_MAX_MS = 25_000; // stay under common proxy read timeouts
 const MCP_MAX_BODY = 80_000; // create_game may carry a PGN
@@ -1720,7 +1981,34 @@ function mcpBackend(req, signal) {
       analyse: (fen, opts) => analysers.analyse(cleanFen(fen), opts),
       analysisLimits: { depth: cfg.analysis_max_depth, ms: cfg.analysis_max_ms },
     }),
+    // Fair play: no engine analysis of an ongoing game a person plays in (unless its rules allow analysis).
+    liveBlocked: (s) => cfg.anticheat_enabled && cfg.anticheat_block_live_analysis && !s.analysis
+      && Object.values(s.players).some((p) => !p.engine && !p.browser_engine && !p.bot),
+    isAdmin: async () => isAdmin(await me().catch(() => null)),
+    anticheat: {
+      list: async (opts) => (await mcpAdmin(), acList(opts)),
+      game: async (id) => (await mcpAdmin(), acGame(id)),
+      player: async (user) => (await mcpAdmin(), acPlayer(user)),
+      review: async (id, side, review, note) => acReview(await mcpAdmin(), id, side, review, note),
+      scan: async (id) => acRescan(await mcpAdmin(), id),
+      settings: async (set) => {
+        const admin = await mcpAdmin();
+        for (const [key, value] of Object.entries(set ?? {})) {
+          if (!key.startsWith('anticheat_') || !SETTING[key]) throw err(400, 'unknown_setting', `Only fair-play settings (anticheat_*) can be changed here, not "${key}"`);
+          setSetting(key, value);
+          audit(admin, 'setting', SETTING[key].env, value === null ? 'env' : String(cfg[key]));
+          console.log(`setting ${SETTING[key].env} ${value === null ? 'reset to env' : 'changed'} by ${admin}`);
+        }
+        return acSettings();
+      },
+    },
   };
+  /** The caller's account when it is an admin (label for the audit log), else 403. */
+  async function mcpAdmin() {
+    const user = await me().catch(() => null);
+    if (!isAdmin(user)) throw err(403, 'not_admin', 'Fair-play tools need a web-app admin account');
+    return `${user} (MCP)`;
+  }
 }
 
 /** Game id the token belongs to, or throws. */
@@ -1899,6 +2187,8 @@ function adminOverview(admin) {
     rated_players: Object.fromEntries(LADDERS.map((k) => [k, r[k].length])),
     engines: engines.stats(),
     analysis: cfg.analysis_max_procs > 0 ? analysers.stats() : null,
+    scans: cfg.anticheat_enabled && cfg.anticheat_max_procs > 0 ? scanners.stats() : null,
+    fair_play: acStats(),
     config: {
       default_move_time_ms: cfg.move_time_ms, create_per_hour: cfg.create_per_hour, proxy_hops: cfg.proxy_hops, wait_ms: cfg.wait_ms,
       mcp: !!cfg.mcp_token, mcp_library_key: !!cfg.mcp_library_key, admins: [...ADMINS], elo: { start: ELO_START, k: ELO_K },
@@ -1948,7 +2238,33 @@ function adminVoid(g, voided) {
 
 const ADMIN_ROUTE = /^\/api\/games\/admin\/(?:(overview|games|players|ratings|settings|log)|games\/([A-Za-z0-9]{10})(?:\/(void|abort|token))?)\/?$/;
 
+// Fair play: GET anticheat (list), GET anticheat/<game>, POST anticheat/<game>/scan, POST anticheat/<game>/review {side, review, note},
+// GET anticheat/player/<user>.
+const AC_ROUTE = /^\/api\/games\/admin\/anticheat(?:\/(?:player\/([A-Za-z0-9_-]{3,24})|([A-Za-z0-9]{10})(?:\/(scan|review))?))?\/?$/;
+
+async function handleAnticheatAdmin(req, res, m, url) {
+  const [, user, id, action] = m;
+  const want = action ? 'POST' : 'GET';
+  if (req.method !== want) {
+    res.setHeader('Allow', want);
+    throw err(405, 'method_not_allowed', `Use ${want} for this endpoint`);
+  }
+  const admin = await needAdmin(req);
+  if (user) return send(res, 200, acPlayer(user));
+  if (!id) {
+    const p = url.searchParams;
+    return send(res, 200, acList({ flagged: p.get('flagged') === '1', review: p.get('review') || null, user: p.get('user') || null, status: p.get('status') || null,
+      before: Number.parseInt(p.get('before'), 10) || 0, limit: Number.parseInt(p.get('limit'), 10) || 100 }));
+  }
+  if (!action) return send(res, 200, acGame(id));
+  if (action === 'scan') return send(res, 200, acRescan(admin, id));
+  const body = await readJson(req);
+  return send(res, 200, acReview(admin, id, body.side, body.review ?? null, body.note));
+}
+
 async function handleAdmin(req, res, url) {
+  const ac = AC_ROUTE.exec(url.pathname);
+  if (ac) return handleAnticheatAdmin(req, res, ac, url);
   const m = ADMIN_ROUTE.exec(url.pathname);
   if (!m) throw err(404, 'not_found', 'Unknown endpoint');
   const [, list, id, action] = m;
@@ -2009,8 +2325,8 @@ async function handleAdmin(req, res, url) {
   return send(res, 200, adminRow(g.row, ratings().deltas));
 }
 
-const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|casual|pgn|recover))?)?\/?$/;
-const POST_ACTIONS = { move, name: rename, resign, abort, draw, takeback, rules, casual };
+const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|casual|pgn|recover|focus))?)?\/?$/;
+const POST_ACTIONS = { move, name: rename, resign, abort, draw, takeback, rules, casual, focus: reportFocus };
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
@@ -2121,6 +2437,8 @@ for (const row of q.ongoing.all()) {
   load(row.id);
 }
 
+scanPump(); // scans left pending by a restart
+
 server.listen(PORT, () => console.log(`bot api on :${PORT}, ${live.size} live game(s), data ${DATA_DIR}, MCP ${cfg.mcp_token ? 'on /mcp' : 'off (no MCP_TOKEN)'}`));
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
@@ -2129,6 +2447,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
     server.closeAllConnections();
     engines.close();
     analysers.close();
+    scanners.close();
     db.close();
     process.exit(0);
   });

@@ -6,6 +6,9 @@
 //   recover(id, side) -> state + you + token: a new token for a side of a game the caller's web-app account created
 //   optional: analyse(fen, { lines, depth, ms }) -> { depth, lines: [{ cp, mate, depth, pv }] } (side to move's view) and
 //   analysisLimits { depth, ms }. Without analyse the analyze_position tool is not offered.
+//   optional: liveBlocked(state) -> true when analyze_position must refuse that ongoing game (fair play).
+//   optional: isAdmin() -> Promise<bool> and anticheat { list(opts), game(id), player(user), review(id, side, review, note), scan(id), settings(set) }:
+//   the fair-play tools (ADMIN_TOOLS), listed and callable only when isAdmin() is true.
 // Each returns the API game state or throws { status, code, message, extra } (the API error shape).
 // Speaks both protocol eras: 2026-07-28 (server/discover + per-request _meta) and the older
 // initialize handshake (2025-11-25 and earlier).
@@ -210,7 +213,7 @@ export const ALL_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        game_id: str('Analyse a game on this server (ongoing or finished). Only one of game_id/token, fen, pgn, library_game_id', { pattern: '^[A-Za-z0-9]{10}$' }),
+        game_id: str('Analyse a game on this server (finished, or ongoing without a human player when fair play blocks live analysis). Only one of game_id/token, fen, pgn, library_game_id', { pattern: '^[A-Za-z0-9]{10}$' }),
         token: str('Your token, instead of game_id'),
         fen: str('Analyse this FEN', { maxLength: 100 }),
         pgn: str('Analyse a PGN game (mainline; a [FEN] tag is honoured): its final position, or the one after "ply" moves', { maxLength: 60000 }),
@@ -226,6 +229,93 @@ export const ALL_TOOLS = [
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
 ];
+
+const SIDE_NAME = str('Side: "white" or "black"', { enum: ['white', 'black'] });
+const RO = { readOnlyHint: true, openWorldHint: false };
+/** Fair-play (anti-cheat) tools: only for admin accounts (X-Api-Key, or the server's default key, of a web-app admin). */
+export const ADMIN_TOOLS = [
+  {
+    name: 'anticheat_reports',
+    title: 'Fair-play reports (admin)',
+    description:
+      'Admin only. Fair-play (anti-cheat) reports of finished games, newest first: per human side a 0-100 suspicion score from Stockfish match rate (top1 = share of engine first choices), ' +
+      'average centipawn loss (acpl), think-time evenness and time spent away from the tab while on move. Flagged = score at or above the flag threshold. A score is a hint for review, never proof.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        review: str('"open" = flagged and not reviewed yet (default when flagged is not given), "cleared", "confirmed", or "any"', { enum: ['open', 'cleared', 'confirmed', 'any'] }),
+        flagged: { type: 'boolean', description: 'Only flagged reports (default false when review is given)' },
+        user: str('Only this web-app account'),
+        status: str('Scan status: pending, done, skipped (too short) or error', { enum: ['pending', 'done', 'skipped', 'error'] }),
+        limit: int('Most reports to return (default 20)', 1, 200),
+      },
+      additionalProperties: false,
+    },
+    annotations: RO,
+  },
+  {
+    name: 'anticheat_game',
+    title: 'Fair-play report of a game (admin)',
+    description: 'Admin only. Fair-play report of both human sides of one game, with per-move engine rank and centipawn loss.',
+    inputSchema: { type: 'object', properties: { game_id: GAME_ID }, required: ['game_id'], additionalProperties: false },
+    annotations: RO,
+  },
+  {
+    name: 'anticheat_player',
+    title: 'Fair-play summary of a player (admin)',
+    description: 'Admin only. Fair-play totals of one web-app account over its scanned games (average and highest score, flags, reviews, match rate, ACPL) plus its latest reports.',
+    inputSchema: { type: 'object', properties: { user: str('Web-app username') }, required: ['user'], additionalProperties: false },
+    annotations: RO,
+  },
+  {
+    name: 'anticheat_review',
+    title: 'Review a fair-play flag (admin)',
+    description: 'Admin only. Record a verdict on one side of a game: "cleared" (nothing wrong), "confirmed" (engine help) or "open" (undo the verdict). ' +
+      'Only the user decides: never confirm on your own judgement. Voiding the game or banning the account is done on the admin page.',
+    inputSchema: {
+      type: 'object',
+      properties: { game_id: GAME_ID, side: SIDE_NAME, review: str('cleared, confirmed or open', { enum: ['cleared', 'confirmed', 'open'] }), note: str('Why (optional, up to 500 chars)', { maxLength: 500 }) },
+      required: ['game_id', 'side', 'review'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'anticheat_scan',
+    title: 'Scan a game for fair play (admin)',
+    description: 'Admin only. Queue a finished game for a (new) fair-play scan of its human sides; check the result later with anticheat_game.',
+    inputSchema: { type: 'object', properties: { game_id: GAME_ID }, required: ['game_id'], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'anticheat_settings',
+    title: 'Fair-play settings (admin)',
+    description: 'Admin only. Show the fair-play settings (anticheat_*: on/off switches per signal, scan depth, minimum moves, flag threshold), or change some with "set" ' +
+      '({key: value}; null = back to the env value). Change settings only when the user asks.',
+    inputSchema: {
+      type: 'object',
+      properties: { set: { type: 'object', description: 'Settings to change, e.g. {"anticheat_flag_score": 80, "anticheat_focus": false}', additionalProperties: { type: ['boolean', 'integer', 'null'] } } },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+];
+const ADMIN_NAMES = new Set(ADMIN_TOOLS.map((t) => t.name));
+
+const pct = (x) => (x == null ? '-' : `${Math.round(x * 100)}%`);
+/** One fair-play report as a line (plus per-move detail when present). */
+function reportText(r) {
+  const who = `${r.user ? `@${r.user}` : r.name || 'guest'} (${r.side})${r.opponent ? ` vs ${r.opponent}` : ''}`;
+  const head = `Game ${r.game_id} ${r.result ?? ''}${r.voided ? ' [voided]' : ''}: ${who}`;
+  if (r.status !== 'done') return `${head}: ${r.status}${r.error ? ` (${r.error})` : ''}`;
+  const parts = [`score ${r.score}${r.flagged ? ' FLAGGED' : ''}${r.review ? `, reviewed: ${r.review}${r.reviewer ? ` by ${r.reviewer}` : ''}` : ''}`];
+  if (r.engine) parts.push(`engine top1 ${pct(r.engine.top1)}, top3 ${pct(r.engine.top3)}, ACPL ${r.engine.acpl} over ${r.engine.moves_scored} moves`);
+  if (r.times) parts.push(`think time avg ${(r.times.mean_ms / 1000).toFixed(1)}s, spread ${r.times.cv}`);
+  if (r.focus) parts.push(`left the tab ${r.focus.blurs ?? 0}x for ${Math.round((r.focus.away_ms ?? 0) / 1000)}s${r.focus.away_share != null ? ` (${pct(r.focus.away_share)} of think time)` : ''}`);
+  let out = `${head}: ${parts.join('; ')}${r.note ? `. Note: ${r.note}` : ''}`;
+  if (r.moves?.length) out += `\n  per move (ply:rank/cp lost, - = not in top 3): ${r.moves.map((m) => `${m.ply}:${m.rank || '-'}/${m.loss}`).join(' ')}`;
+  return out;
+}
 
 const fail = (message) => {
   throw Object.assign(new Error(message), { status: 400, code: 'invalid_arguments' });
@@ -352,6 +442,9 @@ export function describe(s, link) {
 
 async function callTool(backend, name, a = {}, link) {
   if (typeof a !== 'object' || a === null || Array.isArray(a)) fail('arguments must be an object');
+  if (ADMIN_NAMES.has(name) && !(backend.anticheat && (await backend.isAdmin()))) {
+    throw { status: 403, code: 'not_admin', message: 'Fair-play tools need a web-app admin account: send an admin\'s API key as X-Api-Key (or set the server\'s default key to one)' };
+  }
   // game_id may be left out when a token is given: the token names its game.
   const gameId = async (token) => optStr(a.game_id, 'game_id') || (token ? backend.lookup(token) : fail('"game_id" or "token" is required'));
   const choice = (k, allowed) => (allowed.includes(a[k]) ? a[k] : fail(`"${k}" must be one of: ${allowed.join(', ')}`));
@@ -559,6 +652,9 @@ ${describe(s, link)}`,
       let label;
       if (src === 'game_id/token') {
         const s = await backend.get(await gameId(token), token);
+        if (s.status === 'ongoing' && backend.liveBlocked?.(s)) {
+          throw { status: 403, code: 'live_game', message: `Game ${s.game_id} is still being played by a person: fair play allows engine analysis only once it is over` };
+        }
         base = s.start_fen || DEFAULT_POSITION;
         moves = s.moves.map((m) => m.uci);
         label = `game ${s.game_id}`;
@@ -640,6 +736,42 @@ ${describe(s, link)}`,
         text: `${head(`${turn} to move, depth ${r.depth}. Scores are from White's point of view (+ is good for White, #N = mate in N, negative = Black mates)${lines.length > 1 ? `; lines are ordered best first for ${turn}` : ''}.${capped}`)}\n\n${rows.join('\n')}`,
       };
     }
+    case 'anticheat_reports': {
+      const review = optStr(a.review, 'review');
+      const flagged = a.flagged === undefined ? review === undefined : a.flagged === true;
+      const d = await backend.anticheat.list({ flagged, review: review === 'any' ? null : review ?? (flagged && a.flagged === undefined ? 'open' : null),
+        user: optStr(a.user, 'user') || null, status: optStr(a.status, 'status') || null, limit: optInt(a.limit, 'limit') ?? 20 });
+      const st = d.stats;
+      const head = st.enabled ? `Fair play on (flag from score ${st.flag_score}): ${st.open} flag(s) to review, ${st.flagged} flagged in all, ${st.done} scored, ${st.skipped} too short, ${st.pending} waiting, ${st.error} failed.`
+        : `Fair play is OFF (anticheat_enabled): finished games are not scanned.`;
+      return { s: d, text: `${head}\n\n${d.reports.map(reportText).join('\n') || 'No reports match.'}` };
+    }
+    case 'anticheat_game': {
+      const d = await backend.anticheat.game(reqStr(a.game_id, 'game_id'));
+      return { s: d, text: d.sides.map(reportText).join('\n') || `No fair-play report for game ${d.game_id} (not finished, no human side, or not scanned: try anticheat_scan).` };
+    }
+    case 'anticheat_player': {
+      const p = await backend.anticheat.player(reqStr(a.user, 'user'));
+      const text = `@${p.user}: ${p.games} report(s), ${p.scored} scored, average score ${p.avg_score ?? '-'}, highest ${p.max_score ?? '-'}, ${p.flagged} flagged `
+        + `(${p.confirmed} confirmed, ${p.cleared} cleared). Average engine top1 ${pct(p.avg_top1)}, ACPL ${p.avg_acpl ?? '-'}; left the tab ${p.blurs}x for ${Math.round(p.away_ms / 1000)}s in all.`
+        + `${p.recent.length ? `\n\nLatest:\n${p.recent.map(reportText).join('\n')}` : ''}`;
+      return { s: p, text };
+    }
+    case 'anticheat_review': {
+      const review = choice('review', ['cleared', 'confirmed', 'open']);
+      const r = await backend.anticheat.review(reqStr(a.game_id, 'game_id'), choice('side', ['white', 'black']), review === 'open' ? null : review, optStr(a.note, 'note'));
+      return { s: r, text: `Saved. ${reportText(r)}` };
+    }
+    case 'anticheat_scan': {
+      const d = await backend.anticheat.scan(reqStr(a.game_id, 'game_id'));
+      return { s: d, text: `Queued for a fair-play scan. Now:\n${d.sides.map(reportText).join('\n')}` };
+    }
+    case 'anticheat_settings': {
+      if (a.set !== undefined && (typeof a.set !== 'object' || a.set === null || Array.isArray(a.set))) fail('"set" must be an object of {key: value}');
+      const list = await backend.anticheat.settings(a.set);
+      const val = (d) => (d.kind === 'bool' ? (d.value ? 'on' : 'off') : d.value);
+      return { s: { settings: list }, text: list.map((d) => `${d.key} = ${val(d)}${d.overridden ? ' (set on the admin page)' : ''}${d.kind === 'int' ? ` [${d.min}-${d.max}]` : ''}: ${d.label}`).join('\n') };
+    }
     default:
       throw new RpcError(E.params, `Unknown tool: ${name}`);
   }
@@ -670,8 +802,12 @@ export function mcpServer(backend, { name = 'chess-bot-api', version = '1.0.0', 
         return { resultType: 'complete', supportedVersions: SUPPORTED, capabilities: { tools: {} }, instructions: INSTRUCTIONS, ...CACHE, _meta: meta };
       case 'ping':
         return {};
-      case 'tools/list':
-        return { resultType: 'complete', tools: TOOLS, ...CACHE, _meta: meta };
+      case 'tools/list': {
+        // With fair-play tools the list depends on who asks (X-Api-Key), so it carries no shared-cache hint.
+        if (!backend.anticheat) return { resultType: 'complete', tools: TOOLS, ...CACHE, _meta: meta };
+        const admin = await backend.isAdmin().catch(() => false);
+        return { resultType: 'complete', tools: admin ? [...TOOLS, ...ADMIN_TOOLS] : TOOLS, _meta: meta };
+      }
       case 'tools/call': {
         if (typeof params.name !== 'string') throw new RpcError(E.params, '"name" is required');
         try {
