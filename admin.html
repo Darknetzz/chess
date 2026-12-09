@@ -194,5 +194,41 @@
       <button type="button" id="token-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
     </div>
   </dialog>
+
+  <!-- Same profile card as index.html (js/profile.js). -->
+  <dialog id="profile-modal" class="profile-dialog">
+    <div class="profile-head">
+      <span id="profile-avatar"></span>
+      <div>
+        <h2 id="profile-name"></h2>
+        <p id="profile-since" class="muted"></p>
+        <div class="profile-edit" id="profile-edit" hidden>
+          <button type="button" id="profile-upload"><i data-icon="upload"></i><span class="lbl">Upload picture</span></button>
+          <button type="button" id="profile-remove"><i data-icon="trash-2"></i><span class="lbl">Remove</span></button>
+          <input type="file" id="profile-file" accept="image/*" hidden>
+        </div>
+      </div>
+    </div>
+    <div class="profile-crop" id="profile-crop" hidden>
+      <canvas id="crop-canvas" width="480" height="480" tabindex="0" aria-label="Picture cut-out: drag or use the arrow keys to move it"></canvas>
+      <div>
+        <p class="muted">Drag the picture to choose the part to show. Zoom with the slider or the mouse wheel.</p>
+        <label>Zoom <input type="range" id="crop-zoom" min="1" max="4" step="0.01" value="1"></label>
+        <div class="profile-edit">
+          <button type="button" id="crop-save"><i data-icon="check"></i><span class="lbl">Save picture</span></button>
+          <button type="button" id="crop-cancel"><i data-icon="x"></i><span class="lbl">Cancel</span></button>
+        </div>
+      </div>
+    </div>
+    <p id="profile-msg" class="modal-error"></p>
+    <div id="profile-stats"></div>
+    <h3 id="profile-recent-title" hidden>Latest games</h3>
+    <div class="games-list" id="profile-recent"></div>
+    <span class="net-label">Link to this profile</span>
+    <div class="copy-row"><input id="profile-link" data-bwignore data-1p-ignore data-lpignore="true" readonly><button type="button" data-copy="#profile-link" title="Copy"><i data-icon="copy"></i></button></div>
+    <div class="buttons one">
+      <button type="button" id="profile-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
+    </div>
+  </dialog>
 </body>
 </html>

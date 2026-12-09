@@ -4,6 +4,8 @@ import { icon, hydrateIcons } from './icons.js';
 import { esc, endText } from './util.js';
 import { confirmDialog, alertDialog } from './dialog.js';
 import { initNav } from './nav.js';
+import { api } from './api.js';
+import { initProfile } from './profile.js';
 
 const API = new URL('../api/', import.meta.url);
 const ROOT = new URL('../', import.meta.url);
@@ -32,6 +34,8 @@ const fmtDay = (ms) => (ms ? new Date(ms).toLocaleDateString([], { dateStyle: 'm
 const fmtMs = (ms) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
 const btn = (act, name, title, extra = '', label = '') => `<button type="button" class="icon-btn${act === 'delete' ? ' danger' : ''}" data-act="${act}" title="${esc(title)}" aria-label="${esc(title)}" ${extra}>${icon(name)}${label}</button>`;
 const badge = (text, cls = '') => `<span class="badge ${cls}">${esc(text)}</span>`;
+/** Account name that opens its profile card on this page (profile.js handles [data-user]); ctrl/middle-click opens the board's profile link. */
+const userLink = (u, text = u, cls = '') => `<a href="${ROOT}?player=${encodeURIComponent(u)}" data-user="${esc(u)}"${cls ? ` class="${cls}"` : ''}>${esc(text)}</a>`;
 
 // ---------- tabs ----------
 const loaded = new Set();
@@ -77,7 +81,7 @@ loaders.overview = async () => {
 // ---------- games ----------
 function sideHtml(s) {
   const name = s.engine ? (s.engine.browser ? (s.name || 'Stockfish (browser)') : `Stockfish ${s.engine.level}`) : s.name || s.user || 'Guest';
-  const acct = s.user ? `<a href="${ROOT}?player=${encodeURIComponent(s.user)}" target="_blank" rel="noopener" class="acct">@${esc(s.user)}</a>` : '';
+  const acct = s.user ? userLink(s.user, `@${s.user}`, 'acct') : '';
   const d = s.delta == null ? '' : `<span class="delta ${s.delta >= 0 ? 'up' : 'down'}">${s.delta >= 0 ? '+' : ''}${s.delta.toFixed(1)}</span>`;
   return `<span class="side">${esc(name)} ${name !== s.user ? acct : ''}${d}</span>`;
 }
@@ -187,6 +191,15 @@ $('#games-table').on('click', 'button[data-act]', async (e) => {
   }
 });
 $('#token-close').on('click', () => document.getElementById('token-modal').close());
+$(document).on('click', '[data-copy]', async (e) => {
+  const input = $(e.currentTarget.dataset.copy)[0];
+  input.select();
+  try {
+    await navigator.clipboard.writeText(input.value);
+  } catch {
+    document.execCommand('copy');
+  }
+});
 
 // ---------- ratings ----------
 let ladders = null;
@@ -207,7 +220,7 @@ loaders.ratings = async () => {
       order: [[0, 'asc']],
       columns: [
         { title: '#', data: 'rank', className: 'dt-right' },
-        { title: 'Player', data: 'user', render: (u) => `<a href="${ROOT}?player=${encodeURIComponent(u)}" target="_blank" rel="noopener">${esc(u)}</a>` },
+        { title: 'Player', data: 'user', render: (u) => userLink(u) },
         { title: 'Rating', data: 'rating', className: 'dt-right', render: (v) => `<b>${v}</b>` },
         { title: 'Peak', data: 'peak', className: 'dt-right' },
         { title: 'Games', data: 'games', className: 'dt-right' },
@@ -215,14 +228,14 @@ loaders.ratings = async () => {
         { title: 'D', data: 'draws', className: 'dt-right' },
         { title: 'L', data: 'losses', className: 'dt-right' },
         { title: 'Score', data: null, className: 'dt-right', render: (v, t, r) => `${Math.round(((r.wins + r.draws / 2) / r.games) * 100)}%` },
-        { title: '', data: 'user', orderable: false, className: 'dt-right', render: (u) => `<div class="acts">${btn('games', 'history', `Games of ${u}`, `data-user="${esc(u)}"`)}</div>` },
+        { title: '', data: 'user', orderable: false, className: 'dt-right', render: (u) => `<div class="acts">${btn('games', 'history', `Games of ${u}`)}</div>` },
       ],
     });
   }
   fillRatings();
 };
 $('#r-kind').on('change', () => ladders && fillRatings());
-$('#ratings-table').on('click', 'button[data-act=games]', (e) => gamesOf(e.currentTarget.dataset.user));
+$('#ratings-table').on('click', 'button[data-act=games]', (e) => gamesOf(tables.ratings.row(e.currentTarget.closest('tr')).data().user));
 
 // ---------- users ----------
 let me = null;
@@ -237,14 +250,15 @@ loaders.users = async () => {
   const rows = users.map((u) => ({ ...u, online: byName.get(u.username.toLowerCase()) || null }));
   const known = new Set(users.map((u) => u.username.toLowerCase()));
   // Usernames still on games but without an account (deleted accounts).
-  for (const p of players) if (!known.has(p.user.toLowerCase())) rows.push({ id: null, username: p.user, online: p, created_at: null, saved_games: 0, api_key: false, avatar: 0 });
+  for (const p of players) if (!known.has(p.user.toLowerCase())) rows.push({ id: null, username: p.user, name: null, online: p, created_at: null, saved_games: 0, api_key: false, avatar: 0 });
   if (!tables.users) {
     tables.users = new DataTable('#users-table', {
       data: [],
       pageLength: 50,
-      order: [[1, 'desc']],
+      order: [[2, 'desc']],
       columns: [
-        { title: 'Account', data: 'username', render: (u, t, r) => (t !== 'display' ? u : `<a href="${ROOT}?player=${encodeURIComponent(u)}" target="_blank" rel="noopener">${esc(u)}</a>${userBadges(r)}`) },
+        { title: 'Account', data: 'username', render: (u, t, r) => (t !== 'display' ? u : `${userLink(u)}${userBadges(r)}`) },
+        { title: 'Name', data: 'name', render: (v, t) => (t !== 'display' ? v ?? '' : v ? esc(v) : '<span class="muted">—</span>') },
         { title: 'Joined', data: 'created_at', render: (v, t) => (t === 'display' ? fmtDay(v && v * 1000) : v ?? 0) },
         { title: 'Rating', data: (r) => r.online?.ratings?.overall?.rating ?? null, className: 'dt-right', render: (v, t) => (t === 'display' ? v ?? '—' : v ?? 0) },
         { title: 'Online games', data: (r) => r.online?.finished ?? 0, className: 'dt-right', render: (v, t, r) => (t === 'display' ? `${v}${r.online?.ongoing ? ` <span class="muted">+${r.online.ongoing} on</span>` : ''}` : v) },
@@ -504,8 +518,11 @@ function debounce(fn, ms) {
 
 // ---------- start ----------
 hydrateIcons();
-// Shared navbar: Play / Stats / Profile / Settings are links into the main page; logging out goes back there.
+// Profile cards open here, over the admin page (any [data-user] element, and Profile in the account menu).
+const profile = initProfile({ onAvatarChange: () => nav.render(api.user) });
+// Shared navbar: Play / Stats / Settings are links into the main page; logging out goes back there.
 const nav = initNav({
+  onProfile: (u) => profile.open(u),
   async onLogout() {
     await req('auth.php?a=logout', { method: 'POST', body: {} }).catch(() => {});
     location.href = './';
@@ -519,6 +536,8 @@ const nav = initNav({
     who = null;
   }
   const user = who?.user;
+  api.user = user || null; // profile.js: your own card lets you change the picture
+  api.available = !!who;
   nav.render(user, !!who);
   if (!user?.admin) {
     $('#admin-denied').html(user

@@ -22,7 +22,7 @@ const ROWS = [
 const OUTCOME = { win: 'Won', draw: 'Draw', loss: 'Lost' };
 
 export const profileLink = (user) => {
-  const u = new URL(location.pathname, location.origin);
+  const u = new URL('./', location.href); // the main page, also from admin.html
   u.search = `?player=${encodeURIComponent(user)}`;
   return u.href;
 };
@@ -109,7 +109,7 @@ export function initProfile({ onAvatarChange }) {
         <div class="game-info"><div class="game-players"><span class="badge o-${esc(g.outcome)}">${OUTCOME[g.outcome] || esc(g.outcome)}</span>
           <span class="muted">as ${esc(g.color)} vs</span> ${playerHtml(opp)}</div>
           <div class="game-sub muted">${esc(date)} · ${esc(endText(g.status, g.reason))} · ${esc(ratedText(g))}</div></div>
-        <div class="game-actions"><a class="btn" href="?game=${encodeURIComponent(g.game_id)}">View</a></div>
+        <div class="game-actions"><a class="btn" href="./?game=${encodeURIComponent(g.game_id)}">View</a></div>
       </div>`;
     }).join(''));
   }
