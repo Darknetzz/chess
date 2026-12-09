@@ -172,6 +172,19 @@
     </form>
   </dialog>
 
+  <dialog id="name-modal" class="apikey-dialog">
+    <form method="dialog" id="name-form">
+      <h2>Display name of <span id="name-user"></span></h2>
+      <p>Shown next to their colour in online games they start or join from now on. Leave it empty to show the username.</p>
+      <div class="group"><input id="name-input" data-bwignore data-1p-ignore data-lpignore="true" maxlength="40" autocomplete="off"></div>
+      <p id="name-error" class="error"></p>
+      <div class="buttons" style="grid-template-columns: 1fr 1fr">
+        <button type="submit"><i data-icon="check"></i><span class="lbl">Save</span></button>
+        <button type="button" id="name-cancel"><i data-icon="x"></i><span class="lbl">Cancel</span></button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="pw-modal" class="apikey-dialog">
     <form method="dialog" id="pw-form">
       <h2>New password for <span id="pw-user"></span></h2>

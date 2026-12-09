@@ -286,6 +286,7 @@ function userBadges(r) {
 function userActions(r) {
   const b = [btn('games', 'history', 'Their games')];
   if (r.id !== null) {
+    b.push(btn('rename', 'pencil', 'Change display name'));
     b.push(btn('password', 'key-round', 'Set a new password'));
     if (r.api_key) b.push(btn('apikey', 'ban', 'Revoke API key'));
     if (r.avatar) b.push(btn('avatar', 'image-off', 'Remove picture'));
@@ -301,6 +302,7 @@ function userActions(r) {
 
 let pwTarget = null;
 let banTarget = null;
+let nameTarget = null;
 $('#users-table').on('click', 'button[data-act]', async (e) => {
   const r = tables.users.row(e.currentTarget.closest('tr')).data();
   const act = e.currentTarget.dataset.act;
@@ -312,6 +314,15 @@ $('#users-table').on('click', 'button[data-act]', async (e) => {
       $('#pw-input').val('');
       $('#pw-error').text('');
       document.getElementById('pw-modal').showModal();
+      return;
+    }
+    if (act === 'rename') {
+      nameTarget = r;
+      $('#name-user').text(r.username);
+      $('#name-input').val(r.name || '').attr('placeholder', r.username);
+      $('#name-error').text('');
+      document.getElementById('name-modal').showModal();
+      $('#name-input').trigger('select');
       return;
     }
     if (act === 'ban') {
@@ -346,6 +357,17 @@ $('#users-table').on('click', 'button[data-act]', async (e) => {
 });
 $('#pw-cancel').on('click', () => document.getElementById('pw-modal').close());
 $('#ban-cancel').on('click', () => document.getElementById('ban-modal').close());
+$('#name-cancel').on('click', () => document.getElementById('name-modal').close());
+$('#name-form').on('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await php('name', { method: 'POST', body: { id: nameTarget.id, name: $('#name-input').val() } });
+    document.getElementById('name-modal').close();
+    loaders.users();
+  } catch (err) {
+    $('#name-error').text(err.message);
+  }
+});
 $('#ban-form').on('submit', async (e) => {
   e.preventDefault();
   try {

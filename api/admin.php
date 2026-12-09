@@ -157,6 +157,22 @@ switch ($action) {
         audit($admin, 'user.delete', $u['username']);
         respond(['ok' => true]);
 
+    // {id, name}: set the account's display name (settings.playerName); '' = show the username. Applies to games started from now on.
+    case 'name':
+        $u = target($in, $uid);
+        $name = display_name($in['name'] ?? null);
+        $pdo->exec('BEGIN IMMEDIATE');
+        $st = $pdo->prepare('SELECT settings FROM users WHERE id = ?');
+        $st->execute([$u['id']]);
+        $settings = json_decode((string)$st->fetchColumn(), true);
+        if (!is_array($settings)) $settings = [];
+        if ($name === '') unset($settings['playerName']);
+        else $settings['playerName'] = $name;
+        $pdo->prepare('UPDATE users SET settings = ? WHERE id = ?')->execute([json_encode((object)$settings), $u['id']]);
+        $pdo->exec('COMMIT');
+        audit($admin, 'user.name', $u['username'], $name === '' ? '(cleared)' : $name);
+        respond(['ok' => true, 'name' => $name === '' ? null : $name]);
+
     case 'avatar':
         $u = target($in, $uid);
         $pdo->prepare('UPDATE users SET avatar = NULL, avatar_type = NULL, avatar_v = avatar_v + 1 WHERE id = ?')->execute([$u['id']]);

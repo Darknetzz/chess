@@ -17,7 +17,8 @@ if (count($in) > 64) fail(400, 'Too many settings');
 $clean = [];
 foreach ($in as $k => $v) {
     if (!is_string($k) || !preg_match('/^[A-Za-z][A-Za-z0-9]{0,31}$/', $k)) fail(400, 'Invalid setting key');
-    if (is_string($v) && strlen($v) > 64) fail(400, "Setting $k too long");
+    if ($k === 'playerName') $v = display_name($v);
+    elseif (is_string($v) && strlen($v) > 64) fail(400, "Setting $k too long");
     if (!is_scalar($v) && $v !== null) fail(400, "Setting $k must be a scalar");
     $clean[$k] = $v;
 }
