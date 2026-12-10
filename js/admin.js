@@ -66,13 +66,14 @@ const tables = {};
 // ---------- overview ----------
 loaders.overview = async () => {
   try {
-    const o = await bot('overview');
+    const [o, ver] = await Promise.all([bot('overview'), fetch(new URL('version.json', ROOT), { cache: 'no-store' }).then((r) => r.json()).catch(() => null)]);
     const g = o.games;
     const card = (n, label) => `<div class="ov-card"><b>${esc(n)}</b><span>${esc(label)}</span></div>`;
     $('#ov-cards').html([
       card(g.total, 'games'), card(g.ongoing, 'ongoing'), card(o.live, 'live now (both connected)'), card(g.day, 'created today'),
       card(g.week, 'created this week'), card(g.finished, 'finished'), card(g.aborted, 'aborted'), card(g.voided, 'voided'),
       card(g.stockfish, 'vs Stockfish'), card(g.mcp, 'used via MCP'), card(o.rated_players.overall, 'rated players'),
+      card(ver ? `Build ${ver.build}` : '—', ver ? `version (${ver.date})` : 'version'),
     ].join(''));
     const pool = (p, label) => (p ? card(`${p.running}/${p.max_procs}`, `${label}: busy, ${p.queued} queued (depth ${p.max_depth}, ${p.max_ms} ms)`) : card('off', label));
     const fp = o.fair_play;
@@ -533,7 +534,9 @@ function renderBotSettings(v) {
       <td class="muted">${esc(envText)}</td><td>${now}</td><td><div class="acts s-edit">${edit}${reset}</div></td></tr>`;
   });
   $('#bot-settings').html(`<thead><tr><th>Setting</th><th>Env</th><th>In use</th><th>Override</th></tr></thead><tbody>${rows.join('')}</tbody>`);
-  $('#bot-readonly').html(v.readonly.map((r) => `<tr><th><code>${r.env}</code></th><td>${esc(r.value || '—')}</td><td class="muted">${esc(r.why)}</td></tr>`).join(''));
+  $('#bot-readonly').html(`<thead><tr><th>Setting</th><th>Env</th><th>In use</th><th>Override</th></tr></thead><tbody>${v.readonly.map((r) => `<tr>
+    <td><code>${r.env}</code><br><span class="muted">${esc(r.why)}</span></td><td class="muted">${esc(r.value || 'unset')}</td><td><b>${esc(r.value || '—')}</b></td>
+    <td><div class="acts s-edit"><input class="s-input" value="${esc(r.value || '')}" disabled title="Set in the env, not here"></div></td></tr>`).join('')}</tbody>`);
 }
 
 async function saveBotSetting(key, value) {
@@ -596,7 +599,6 @@ loaders.settings = async () => {
   } catch (e) {
     fail(e);
   }
-  fetch(new URL('version.json', ROOT), { cache: 'no-store' }).then((r) => r.json()).then((v) => $('#s-version').text(`Build ${v.build} (${v.date})`), () => $('#s-version').text('—'));
 };
 $('input[name=reg]').on('change', async (e) => {
   const v = { default: null, open: true, closed: false }[e.currentTarget.value];

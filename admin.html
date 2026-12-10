@@ -152,12 +152,8 @@
         <p class="hint-text">Each value comes from its env var unless overridden here. Changes apply at once and survive restarts; <em>Use env</em> drops the override. Secrets are never shown again once saved.</p>
         <table class="settings-table" id="bot-settings"></table>
         <h3>Not changeable here</h3>
-        <table class="kv" id="bot-readonly"></table>
+        <table class="settings-table" id="bot-readonly"></table>
         <p class="hint-text"><code>CHESS_PORT</code> and <code>CHESS_IMAGE_TAG</code> are read by Docker Compose, outside the containers.</p>
-        <fieldset class="admin-settings">
-          <legend>Version</legend>
-          <p id="s-version"></p>
-        </fieldset>
       </section>
       <section class="admin-pane" data-pane="log" hidden>
         <div class="admin-filters">

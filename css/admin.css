@@ -62,10 +62,16 @@ div.dt-processing > div:last-child > div { background: var(--accent); }
 div.dt-container div.dt-processing { background: var(--panel); border: 1px solid var(--border); color: var(--text); }
 
 .badge.bad { background: color-mix(in srgb, #c62828 20%, transparent); color: #c62828; }
-table.settings-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.settings-table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+table.settings-table td { overflow-wrap: anywhere; }
 table.settings-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
 table.settings-table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+/* Same column widths in both tables (editable and read-only), so they line up. */
+table.settings-table th:nth-child(2) { width: 16%; }
+table.settings-table th:nth-child(3) { width: 12%; }
+table.settings-table th:nth-child(4) { width: 280px; }
 .s-edit { align-items: center; }
+.s-edit .s-input:disabled { opacity: 0.6; cursor: not-allowed; }
 .s-edit .s-input { width: 160px; padding: 4px 6px; }
 .s-edit .s-bool { display: inline-flex; align-items: center; gap: 6px; width: 160px; }
 .s-edit .s-bool .s-input { width: auto; }
