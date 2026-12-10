@@ -7,6 +7,9 @@ import { initNav } from './nav.js';
 import { api } from './api.js';
 import { initProfile } from './profile.js';
 import { initAccountEdit } from './account-edit.js';
+import { initSettingsUi } from './settings-ui.js';
+import { initKeysSection } from './account.js';
+import * as Settings from './settings.js';
 
 const API = new URL('../api/', import.meta.url);
 const ROOT = new URL('../', import.meta.url);
@@ -670,9 +673,30 @@ const profile = initProfile({
   canEdit: () => true, // this page is for admins only
   onEdit: (user) => openEdit(user),
 });
-// Shared navbar: Play / Stats / Settings are links into the main page; logging out goes back there.
+// Your own settings (the same dialog as on the board page), saved locally and to the account.
+let settings = Settings.loadLocal();
+Settings.apply(settings);
+let settingsTimer = null;
+const settingsUi = initSettingsUi({
+  get: () => settings,
+  engine: false,
+  onChange(patch) {
+    settings = Settings.sanitize({ ...settings, ...patch });
+    Settings.apply(settings);
+    Settings.saveLocal(settings);
+    if (!api.user) return;
+    clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(() => api.saveSettings(settings).catch((err) => settingsUi.message(`Settings not synced: ${err.message || err}`)), 500);
+  },
+});
+const keys = initKeysSection();
+// Shared navbar: Play / Stats are links into the main page; logging out goes back there.
 const nav = initNav({
   onProfile: (u) => profile.open(u),
+  onSettings() {
+    keys.resetKey();
+    settingsUi.open();
+  },
   async onLogout() {
     await req('auth.php?a=logout', { method: 'POST', body: {} }).catch(() => {});
     location.href = './';
@@ -689,6 +713,13 @@ const nav = initNav({
   api.user = user || null; // profile.js: your own card lets you change the picture
   api.available = !!who;
   nav.render(user, !!who);
+  keys.render();
+  if (user?.settings && Object.keys(user.settings).length) {
+    // The account's settings win, except the game-mode bits of this browser (as on the board page).
+    settings = { ...Settings.sanitize(user.settings), ...Object.fromEntries(Settings.GAME_KEYS.map((k) => [k, settings[k]])) };
+    Settings.apply(settings);
+    Settings.saveLocal(settings);
+  }
   if (!user?.admin) {
     $('#admin-denied').html(user
       ? `Signed in as <b>${esc(user.username)}</b>, which is not an admin. Admins are listed in <code>CHESS_ADMIN_USERS</code>.`

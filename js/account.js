@@ -17,8 +17,7 @@ export function initAccount({ onLogin, beforeLogout, onLogout, nav: navOpts }) {
 
   function render() {
     nav.render(api.user, api.available);
-    $('#apikey-fieldset').prop('hidden', !api.user);
-    $('#account-bot').prop('checked', !!api.user?.bot);
+    keys.render();
     $('#register-submit').prop('hidden', !api.registration);
   }
 
@@ -72,8 +71,16 @@ export function initAccount({ onLogin, beforeLogout, onLogout, nav: navOpts }) {
 
   const nav = initNav({ ...navOpts, onLogin: openLogin, onLogout: logout });
 
+  const keys = initKeysSection();
+
+  render();
+  return { render, resetKey: keys.resetKey, openLogin };
+}
+
+/** The API keys and Bot account part of Settings (the board page and the admin page). */
+export function initKeysSection() {
   // API keys (Settings): list, create, rotate, revoke. A plain key is only ever shown right after it is made.
-  const keys = initApiKeys(document.getElementById('apikeys'), {
+  const list = initApiKeys(document.getElementById('apikeys'), {
     create: (label) => api.createApiKey(label),
     rotate: (id) => api.rotateApiKey(id),
     revoke: (id) => api.revokeApiKey(id),
@@ -82,9 +89,9 @@ export function initAccount({ onLogin, beforeLogout, onLogout, nav: navOpts }) {
   async function resetKey() {
     $('#apikey-error').text('');
     if (!api.user) return;
-    keys.load([]);
+    list.load([]);
     try {
-      keys.load((await api.listApiKeys()).keys);
+      list.load((await api.listApiKeys()).keys);
     } catch (err) {
       $('#apikey-error').text(err.message || String(err));
     }
@@ -103,6 +110,12 @@ export function initAccount({ onLogin, beforeLogout, onLogout, nav: navOpts }) {
     }
   });
 
-  render();
-  return { render, resetKey, openLogin };
+  return {
+    /** Show the section for the signed-in account (api.user). */
+    render() {
+      $('#apikey-fieldset').prop('hidden', !api.user);
+      $('#account-bot').prop('checked', !!api.user?.bot);
+    },
+    resetKey,
+  };
 }

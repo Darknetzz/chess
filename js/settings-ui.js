@@ -4,16 +4,102 @@ import { BOARD_THEMES, PIECE_SETS, DEFAULTS, GAME_KEYS, ENGINE_HASH_MB, boardCol
 import { maxEngineThreads, engineThreads } from './engine.js';
 import { pieceUrl } from './board.js';
 import { enhanceSelect } from './preview-select.js';
+import { hydrateIcons } from './icons.js';
 
+// The dialog itself, shared by the board page and the admin page. Added when this module loads, so other
+// modules (the Stockfish select in app.js) find its elements at start.
+const MODAL_HTML = `
+  <dialog id="settings-modal" class="wide-dialog">
+    <h2><i data-icon="settings"></i>Settings</h2>
+    <form id="settings-form" class="settings">
+      <fieldset class="board-fieldset">
+        <legend><i data-icon="layout-grid"></i>Board</legend>
+        <label>Theme <select name="boardTheme"></select></label>
+        <label class="custom-only">Light squares <input type="color" name="lightColor"></label>
+        <label class="custom-only">Dark squares <input type="color" name="darkColor"></label>
+        <label>Highlight <input type="color" name="highlightColor"></label>
+        <label>Pieces <select name="pieceSet"></select></label>
+        <div class="piece-preview" id="piece-preview"></div>
+        <label>Coordinates
+          <select name="coordMode">
+            <option value="off">Off</option>
+            <option value="edge">Board edges</option>
+            <option value="all">Every tile</option>
+          </select>
+        </label>
+        <label>Max board size <output id="size-out"></output>
+          <input type="range" name="boardSize" min="320" max="1200" step="20">
+        </label>
+      </fieldset>
+      <fieldset>
+        <legend><i data-icon="sliders-horizontal"></i>Behaviour</legend>
+        <label class="check"><input type="checkbox" name="showHints"> Show legal moves</label>
+        <label class="check"><input type="checkbox" name="showLastMove"> Highlight last move</label>
+        <label class="check"><input type="checkbox" name="showCheck"> Highlight check</label>
+        <label class="check"><input type="checkbox" name="autoQueen"> Always promote to queen</label>
+        <label class="check"><input type="checkbox" name="confirmActions"> Confirm new game / resign</label>
+        <label class="check"><input type="checkbox" name="confirmMove"> Confirm moves in online games</label>
+        <label class="engine-mode" title="Marks live games as assisted">Stockfish <select id="settings-engine"></select></label>
+        <label>Appearance
+          <select name="uiTheme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+      </fieldset>
+      <fieldset>
+        <legend><i data-icon="volume-2"></i>Motion &amp; sound</legend>
+        <label>Move animation
+          <select name="animation">
+            <option value="off">Off</option>
+            <option value="fast">Fast</option>
+            <option value="normal">Normal</option>
+            <option value="slow">Slow</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="sound"> Sounds</label>
+        <label>Volume <input type="range" name="volume" min="0" max="100" step="5"></label>
+        <label>Replay speed (s/move) <input type="number" name="autoplaySpeed" min="0.25" max="5" step="0.25"></label>
+      </fieldset>
+      <fieldset>
+        <legend><i data-icon="cpu"></i>Analysis engine</legend>
+        <label>Threads <select name="engineThreads"></select></label>
+        <label title="Memory for the engine's transposition table: positions it has already searched. More helps deep analysis a little; it uses that much RAM in this tab.">Hash <select name="engineHash"></select></label>
+        <label>Search depth <input type="number" name="analysisDepth" min="10" max="60" step="1"></label>
+        <p class="settings-note" id="engine-note"></p>
+      </fieldset>
+      <fieldset class="apikey-fieldset" id="apikey-fieldset" hidden>
+        <legend><i data-icon="key-round"></i>API keys</legend>
+        <p class="muted">Read-only access to <b>My games</b> for the chess MCP server (<code>list_library_games</code>, <code>create_game</code> with <code>library_game_id</code>). A key can't change your saved games, but it does name your account: an agent using it can get new tokens (<code>recover_token</code>) for games it created with it. Make one key per program, each with its own label, so you can rotate or revoke it alone. A key is shown once, when it is made.</p>
+        <div id="apikeys"></div>
+        <p id="apikey-error" class="modal-error"></p>
+        <label class="check"><input type="checkbox" id="account-bot"> Bot account</label>
+        <p class="muted">For a program that plays chess: it plays with this account's API key (header <code>X-Api-Key</code>; <code>BOT_KEY</code> for <code>bot/mcp.mjs</code> and <code>bot/random_bot.mjs</code>), so its sides count in ranked games. Bot games are rated on their own <b>Bots</b> ladder, apart from games between people.</p>
+      </fieldset>
+    </form>
+    <p id="settings-msg" class="modal-error"></p>
+    <div class="buttons">
+      <button type="button" id="settings-reset"><i data-icon="rotate-ccw"></i><span class="lbl">Reset to defaults</span></button>
+      <button type="button" id="settings-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
+    </div>
+  </dialog>
+`;
+if (!document.getElementById('settings-modal')) {
+  document.body.insertAdjacentHTML('beforeend', MODAL_HTML);
+  hydrateIcons(document.getElementById('settings-modal'));
+}
 
 /**
  * @param {object} opts
  *   get() -> current settings
  *   onChange(patch) -> apply a partial settings update
+ *   engine          -> show the Stockfish help select (it belongs to the game on the board; false on the admin page)
  */
-export function initSettingsUi({ get, onChange }) {
+export function initSettingsUi({ get, onChange, engine = true }) {
   const $modal = $('#settings-modal');
   const $form = $('#settings-form');
+  if (!engine) $form.find('.engine-mode').remove();
 
   $form.find('[name=boardTheme]').html(Object.entries(BOARD_THEMES).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join(''));
   $form.find('[name=pieceSet]').html(Object.entries(PIECE_SETS).map(([k, label]) => `<option value="${k}">${label}</option>`).join(''));
