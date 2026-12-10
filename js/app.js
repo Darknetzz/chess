@@ -21,6 +21,7 @@ import { initAccountEdit } from './account-edit.js';
 import { initMenu } from './menu.js';
 import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
 import { esc, endText, ratedText, USERNAME_RE } from './util.js';
+import { initFairPlay, fairUpdate, fairMark } from './fairplay.js';
 
 hydrateIcons();
 
@@ -759,8 +760,11 @@ function renderMoves() {
     const row = rows[rows.length - 1];
     row[isWhite ? 'w' : 'b'] = { san: m.san, ply };
   });
-  const cell = (m) =>
-    m ? `<button type="button" class="mv${m.ply === state.ply ? ' cur' : ''}" data-ply="${m.ply}">${m.san}</button>` : '<span class="mv empty">…</span>';
+  const cell = (m) => {
+    if (!m) return '<span class="mv empty">…</span>';
+    const fp = remote ? fairMark(m.ply) : null; // admins: think time and engine rank
+    return `<button type="button" class="mv${m.ply === state.ply ? ' cur' : ''}${fp?.cls ?? ''}" data-ply="${m.ply}"${fp?.title ? ` title="${esc(fp.title)}"` : ''}>${m.san}${fp?.html ?? ''}</button>`;
+  };
   $('#moves').html(rows.map((r) => `<li><span class="num">${r.num}.</span>${cell(r.w)}${cell(r.b)}</li>`).join(''));
   const cur = $('#moves .cur')[0];
   // Scroll only the list itself: scrollIntoView would also scroll the page when the panel is below the board.
@@ -1215,6 +1219,16 @@ function toggleEvalBar() {
   refreshAnalysis();
 }
 
+/** Server defaults for the New game dialog (the fair_view rule), fetched once. */
+let gameDefaults = null;
+const loadGameDefaults = () => (gameDefaults ??= botApi.defaults().catch(() => {
+  gameDefaults = null; // try again next time
+  return { fair_view: false };
+}));
+
+// Admins: fair-play panel and move-list marks in online games (see fairplay.js).
+initFairPlay({ rerenderMoves: () => renderMoves(), kingUrl: (c) => pieceUrl(c, 'k') });
+
 function askNewGame() {
   if (state.replay) return;
   $('#ng-error').text('');
@@ -1227,6 +1241,7 @@ function askNewGame() {
   $('#ng-clock-inc').val(state.settings.clockIncrement);
   $('#ng-time').val(String(state.settings.moveTimeMs));
   $('#ng-premoves').prop('checked', state.settings.premoves);
+  loadGameDefaults().then((d) => $('#ng-fair-view').prop('checked', !!d.fair_view));
   ngEngine.set(modeOf(state.settings.allowAnalysis, state.settings.evalBar));
   $('#ng-undo').prop('checked', state.settings.freeUndo);
   ngRated = state.settings.rated;
@@ -1360,6 +1375,7 @@ async function startFromDialog() {
       rated,
       eval_bar: evalBar,
       analysis: allowAnalysis,
+      fair_view: $('#ng-fair-view').prop('checked'),
       [mine]: { name: myName() },
       [theirs]: { name: theirName },
       me: mine, // logged in: this side is tied to the account (profile stats)
@@ -1668,6 +1684,9 @@ function gameRuleChips(s, time) {
     toggle(s.premoves !== false, 'hourglass', 'Premoves', 'Queuing a move during the opponent’s turn'),
     toggle(!!s.eval_bar, 'gauge', 'Eval bar', 'The Stockfish evaluation bar'),
     toggle(!!(remote.analysis || s.analysis), 'microscope', 'Analysis', 'Stockfish analysis (best lines)'),
+    s.fair_view
+      ? chip('fair', 'shield', 'Admin fair-play view', 'A player who is a site admin may see this game’s fair-play data (think times, leaving the tab) while it runs')
+      : chip('off', 'shield-off', 'Admin fair-play view off', 'Players who are site admins don’t see this game’s fair-play data until it ends (admins who don’t play always can)'),
   );
   if (s.source) out.push(chip('source', 'history', `From ${s.source}`, 'Started from a custom position'));
   return out.join('');
@@ -1677,6 +1696,7 @@ function gameRuleChips(s, time) {
 function renderNet() {
   $('#net-panel').prop('hidden', !remote);
   renderClocks();
+  fairUpdate(remote);
   if (!remote) return;
   const s = remote.server;
   const who = players();

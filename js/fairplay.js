@@ -1,0 +1,214 @@
+// Fair play in the game view, for admins only: per side the scan report (after the game) and what the server records
+// while it runs (think time per move, leaving the tab), review buttons, and optional marks in the move list.
+// An admin who plays in an ongoing game sees nothing unless the game's fair_view rule is on (the server checks too).
+import { api } from './api.js';
+import { esc } from './util.js';
+import { icon } from './icons.js';
+import { confirmDialog, alertDialog } from './dialog.js';
+
+const API = new URL('../api/games/admin/', import.meta.url);
+const MARKS_KEY = 'chess.fairplay.marks';
+const RECHECK_MS = 15_000; // while a scan is pending, or the game runs without new moves (tab-leaving reports)
+
+let data = null; // GET anticheat/<id> of the game shown
+let shownFor = ''; // game id + ply + status the data belongs to
+let fetchedAt = 0;
+let busy = false;
+let hooks = { rerenderMoves: () => {}, refresh: () => {} };
+let lastServer = null;
+let lastRemote = null;
+
+async function req(path, { method = 'GET', body } = {}) {
+  const res = await fetch(new URL(path, API), {
+    method,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'X-Requested-With': 'chess', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const d = await res.json().catch(() => null);
+  if (!res.ok || !d) {
+    const e = new Error(d?.message || `Request failed (${res.status})`);
+    e.code = d?.error;
+    throw e;
+  }
+  return d;
+}
+
+const marksOn = () => {
+  try {
+    return localStorage.getItem(MARKS_KEY) !== '0';
+  } catch {
+    return true;
+  }
+};
+
+/** May the logged-in account see fair-play data of this game now? */
+function allowed(s, remote) {
+  if (!api.user?.admin || !remote || !s) return false;
+  if (s.status !== 'ongoing' || s.fair_view) return true;
+  const me = api.user.username.toLowerCase();
+  const plays = !!remote.side || ['white', 'black'].some((c) => s.players?.[c]?.user?.toLowerCase() === me);
+  return !plays;
+}
+
+const firstMover = (s) => ((s.start_fen || '').split(' ')[1] === 'b' ? 'b' : 'w');
+/** Side ('w'/'b') that played ply p (1-based, counted from the start position). */
+const moverOf = (s, p) => ((p - 1) % 2 === 0 ? firstMover(s) : firstMover(s) === 'w' ? 'b' : 'w');
+const secs = (ms) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`);
+const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
+
+/** Think times of one side, without its first move (that one includes waiting for the opponent to join). */
+function sideTimes(s, c) {
+  const lv = data.live;
+  const own = lv.times.map((ms, k) => ({ ply: lv.start_ply + k + 1, ms })).filter((t) => moverOf(s, t.ply) === c).slice(1).map((t) => t.ms);
+  if (!own.length) return null;
+  const mean = own.reduce((a, b) => a + b, 0) / own.length;
+  const sd = Math.sqrt(own.reduce((a, b) => a + (b - mean) ** 2, 0) / own.length);
+  return { n: own.length, mean, cv: mean > 0 ? sd / mean : null };
+}
+
+const badge = (text, cls = '') => `<span class="fp-badge ${cls}">${esc(text)}</span>`;
+const btn = (act, ic, title, side) => `<button type="button" class="fp-btn" data-fp="${act}" data-side="${side}" title="${esc(title)}" aria-label="${esc(title)}">${icon(ic)}</button>`;
+
+function sideHtml(s, side) {
+  const c = side[0];
+  const p = s.players?.[side] || {};
+  const r = data.sides.find((x) => x.side === side);
+  const t = sideTimes(s, c);
+  const f = data.live.focus[side];
+  const name = p.user ? `@${p.user}` : p.name || side;
+  let head = `<b>${esc(name)}</b>`;
+  if (p.engine || p.bot) head += ` <span class="muted">${p.engine ? 'Stockfish' : 'bot account'}</span>`;
+  const lines = [];
+  if (r?.status === 'done') {
+    head += ` ${badge(`score ${r.score}`, r.flagged ? 'bad' : r.score >= 50 ? 'warn' : 'ok')}`;
+    if (r.review) head += ` ${badge(r.review, r.review === 'confirmed' ? 'bad' : 'ok')}`;
+    if (r.engine) lines.push(`Engine: top 1 <b>${pct(r.engine.top1)}</b>, top 3 ${pct(r.engine.top3)}, ACPL <b>${r.engine.acpl ?? '—'}</b> over ${r.engine.moves_scored} moves`);
+    if (r.note) lines.push(`Note${r.reviewer ? ` by ${esc(r.reviewer)}` : ''}: ${esc(r.note)}`);
+  } else if (r) {
+    lines.push(`Scan: ${esc({ pending: 'waiting', skipped: 'skipped', error: 'failed' }[r.status] || r.status)}${r.error ? ` (${esc(r.error)})` : ''}`);
+  } else if (s.status === 'ongoing') {
+    if (!p.engine) lines.push('<span class="muted">Engine scan once the game ends</span>');
+  } else if (!p.engine && !p.bot) {
+    lines.push('<span class="muted">No scan (aborted, Stockfish help allowed, or fair play off)</span>');
+  }
+  if (!p.engine) {
+    lines.push(t ? `Think time: ${secs(t.mean)} avg over ${t.n} moves, spread ${t.cv == null ? '—' : t.cv.toFixed(2)}` : '<span class="muted">No think times yet</span>');
+    lines.push(`Left the tab: ${f.blurs}×${f.away_ms ? `, ${secs(f.away_ms)}` : ''}`);
+  }
+  const acts = [];
+  if (s.status !== 'ongoing' && !p.engine) {
+    if (r?.status === 'done') {
+      if (r.review !== 'cleared') acts.push(btn('clear', 'check', 'Clear: nothing wrong', side));
+      if (r.review !== 'confirmed') acts.push(btn('confirm', 'flag', 'Confirm: engine help', side));
+      if (r.review) acts.push(btn('reopen', 'undo-2', 'Open the review again', side));
+    }
+    if (r) acts.push(btn('scan', 'rotate-ccw', 'Scan again', side));
+  }
+  return `<li><div class="fp-head"><img class="side-king" src="${esc(kingUrl(c))}" alt="">${head}<span class="fp-acts">${acts.join('')}</span></div>`
+    + `${lines.map((l) => `<div>${l}</div>`).join('')}</li>`;
+}
+
+let kingUrl = () => '';
+
+function render() {
+  const s = lastServer;
+  const show = !!data && !!s && data.game_id === s.game_id;
+  $('#fair-panel').prop('hidden', !show);
+  if (!show) return;
+  $('#fair-sides').html(['white', 'black'].map((side) => sideHtml(s, side)).join(''));
+  const over = s.status !== 'ongoing';
+  $('#fair-void').prop('hidden', !over || s.voided);
+  $('#fair-marks').prop('checked', marksOn());
+  $('#fair-note').html(s.status === 'ongoing'
+    ? (s.fair_view ? 'Live: think times and leaving the tab. This game lets admins who play in it see this.' : 'Live: think times and leaving the tab.')
+    : 'A score only says where to look: strong players can score high in short or one-sided games.');
+}
+
+async function load(id) {
+  if (busy) return;
+  busy = true;
+  try {
+    data = await req(`anticheat/${id}`);
+  } catch (e) {
+    data = null;
+    if (e.code !== 'fair_view_off' && e.code !== 'not_admin') console.warn('fair play:', e.message);
+  } finally {
+    busy = false;
+    fetchedAt = Date.now();
+  }
+  render();
+  hooks.rerenderMoves();
+}
+
+/** Call on every update of the online game (remote = the board's online game, or null). */
+export function fairUpdate(remote) {
+  lastRemote = remote;
+  const s = remote?.server;
+  lastServer = s || null;
+  if (!allowed(s, remote)) {
+    const had = !!data;
+    data = null;
+    shownFor = '';
+    $('#fair-panel').prop('hidden', true);
+    if (had) hooks.rerenderMoves();
+    return;
+  }
+  const key = `${s.game_id}:${s.ply}:${s.status}:${s.voided}`;
+  const pending = data?.sides?.some((r) => r.status === 'pending') || (s.status !== 'ongoing' && data && !data.sides.length && Date.now() - s.last_move_at < 120_000);
+  const stale = (pending || s.status === 'ongoing') && Date.now() - fetchedAt > RECHECK_MS;
+  if (key !== shownFor || stale) {
+    shownFor = key;
+    load(s.game_id);
+  } else render();
+}
+
+/** Extra class, title and HTML for a move-list button at this ply (1-based), when marks are on. */
+export function fairMark(ply) {
+  if (!data || !lastServer || data.game_id !== lastServer.game_id || !marksOn()) return null;
+  const lv = data.live;
+  const ms = lv.times[ply - lv.start_ply - 1];
+  const side = moverOf(lastServer, ply) === 'w' ? 'white' : 'black';
+  const m = data.sides.find((r) => r.side === side)?.moves?.find((x) => x.ply === ply);
+  const cls = m ? (m.rank === 1 ? ' fp-r1' : m.rank ? ' fp-r23' : ' fp-r0') : '';
+  const title = [ms != null && `Think time ${secs(ms)}`, m && (m.rank ? `engine choice #${m.rank}` : 'not in the engine’s top 3'), m && `lost ${m.loss} cp`].filter(Boolean).join(', ');
+  if (ms == null && !m) return null;
+  return { cls: ` fp${cls}`, title, html: ms != null ? `<span class="fp-t">${secs(ms)}</span>` : '' };
+}
+
+/** hooks: { rerenderMoves(), kingUrl(c) } */
+export function initFairPlay(h) {
+  hooks = { ...hooks, ...h };
+  if (h.kingUrl) kingUrl = h.kingUrl;
+  $('#fair-marks').on('change', (e) => {
+    try {
+      localStorage.setItem(MARKS_KEY, e.target.checked ? '1' : '0');
+    } catch { /* private mode: this page only */ }
+    hooks.rerenderMoves();
+  });
+  $('#fair-sides').on('click', 'button[data-fp]', async (e) => {
+    const { fp, side } = e.currentTarget.dataset;
+    const id = lastServer?.game_id;
+    if (!id) return;
+    try {
+      if (fp === 'scan') await req(`anticheat/${id}/scan`, { method: 'POST', body: {} });
+      else await req(`anticheat/${id}/review`, { method: 'POST', body: { side, review: { clear: 'cleared', confirm: 'confirmed', reopen: null }[fp] } });
+      await load(id);
+    } catch (err) {
+      alertDialog(err.message);
+    }
+  });
+  $('#fair-void').on('click', async () => {
+    const id = lastServer?.game_id;
+    if (!id || !(await confirmDialog(`Void game ${id}? It stays on record but no longer counts for ratings and stats.`, { ok: 'Void' }))) return;
+    try {
+      await req(`games/${id}/void`, { method: 'POST', body: { voided: true } });
+      lastServer = { ...lastServer, voided: true };
+      render();
+      hooks.refresh?.(lastRemote);
+    } catch (err) {
+      alertDialog(err.message);
+    }
+  });
+}

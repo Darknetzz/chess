@@ -248,6 +248,15 @@ if (db.prepare('PRAGMA user_version').get().user_version < 16) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 17) {
+  // Game rule set by the creator: may an admin who plays in this game see its fair-play data (think times, tab leaving) during play?
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN fair_view INTEGER NOT NULL DEFAULT 0;
+    PRAGMA user_version = 17;
+    COMMIT;
+  `);
+}
 // ---------- settings ----------
 // Every runtime setting comes from its env var, unless the admin page stored an override in the settings table.
 // Secrets (MCP_TOKEN, MCP_LIBRARY_KEY) are never sent back; an empty override turns them off.
@@ -276,6 +285,7 @@ const SETTINGS = [
   { key: 'anticheat_move_times', env: 'ANTICHEAT_MOVE_TIMES', kind: 'bool', def: true, label: 'Fair play: count suspiciously even think times' },
   { key: 'anticheat_focus', env: 'ANTICHEAT_FOCUS', kind: 'bool', def: true, label: 'Fair play: browsers report leaving the tab while on move' },
   { key: 'anticheat_block_live_analysis', env: 'ANTICHEAT_BLOCK_LIVE_ANALYSIS', kind: 'bool', def: true, label: 'Fair play: MCP analyze_position refuses ongoing games with a human side' },
+  { key: 'anticheat_fair_view', env: 'ANTICHEAT_FAIR_VIEW', kind: 'bool', def: false, label: 'Fair play: new games let admins who play in them see fair-play data during play (default of the game rule)' },
   { key: 'anticheat_max_procs', env: 'ANTICHEAT_MAX_PROCS', kind: 'int', min: 0, max: 8, def: 1, label: 'Stockfish processes for fair-play scans (0 = scans wait)' },
   { key: 'anticheat_depth', env: 'ANTICHEAT_DEPTH', kind: 'int', min: 6, max: 30, def: 14, label: 'Search depth of fair-play scans' },
   { key: 'anticheat_min_moves', env: 'ANTICHEAT_MIN_MOVES', kind: 'int', min: 5, max: 100, def: 10, label: 'Fair play: own moves (after the opening) a side needs to be scored' },
@@ -388,8 +398,8 @@ function applySettings() {
 const q = {
   insert: db.prepare(`INSERT INTO games (id, created_at, white_hash, black_hash, move_time_ms, deadline_at, white_name, black_name, engine_side, engine_level,
     clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side, rated,
-    moves, start_ply, creator, white_bot, black_bot, login_required)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    moves, start_ply, creator, white_bot, black_bot, login_required, fair_view)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   get: db.prepare('SELECT * FROM games WHERE id = ?'),
   ongoing: db.prepare(`SELECT * FROM games WHERE status = 'ongoing'`),
   save: db.prepare(`UPDATE games SET moves = ?, status = ?, result = ?, reason = ?, last_move_at = ?, deadline_at = ?, white_ms = ?, black_ms = ?, joined_at = ?,
@@ -684,6 +694,7 @@ function state(g) {
     premoves: r.premoves !== 0,
     eval_bar: r.eval_bar === 1,
     analysis: r.analysis === 1,
+    fair_view: r.fair_view === 1, // an admin who plays in this game may see its fair-play data during play (others always may)
     voided: r.voided === 1, // set aside by an admin: no rating, stats or recent results
     rated: r.rated === 1, // ranked: counts toward Elo (when both sides are accounts, or an account vs Stockfish)
     unrated: unrated(r), // why it doesn't (or, while on, wouldn't yet) count: see unrated(); null = counts
@@ -1329,6 +1340,7 @@ function create(body, req, user = null, creator = null, bindSides = null) {
   if (body.premoves != null && typeof body.premoves !== 'boolean') throw err(400, 'invalid_premoves', '"premoves" must be true or false');
   if (body.eval_bar != null && typeof body.eval_bar !== 'boolean') throw err(400, 'invalid_eval_bar', '"eval_bar" must be true or false');
   if (body.analysis != null && typeof body.analysis !== 'boolean') throw err(400, 'invalid_analysis', '"analysis" must be true or false');
+  if (body.fair_view != null && typeof body.fair_view !== 'boolean') throw err(400, 'invalid_fair_view', '"fair_view" must be true or false');
   if (body.agent != null && typeof body.agent !== 'boolean') throw err(400, 'invalid_agent', '"agent" must be true or false');
   if (body.rated != null && typeof body.rated !== 'boolean') throw err(400, 'invalid_rated', '"rated" must be true (ranked) or false (casual)');
   const autoTb = body.auto_takeback == null ? null : { white: 'w', black: 'b', both: 'both' }[body.auto_takeback];
@@ -1357,7 +1369,7 @@ function create(body, req, user = null, creator = null, bindSides = null) {
   q.insert.run(id, now, hash(tokens.white), hash(tokens.black), ms, now + JOIN_MS, names.white, names.black, engine?.side ?? null, engine?.level ?? null,
     clock?.initial ?? null, clock?.inc ?? null, clock?.initial ?? null, clock?.initial ?? null, body.premoves === false ? 0 : 1, body.eval_bar === true ? 1 : 0, body.analysis === true ? 1 : 0, body.agent === true ? 1 : 0,
     start.fen, start.source, autoTb, users.w, users.b, SIDE_CODE[body.client_engine_side] ?? null, rated ? 1 : 0,
-    start.moves.join(' '), start.moves.length, creator, bots.w, bots.b, rated ? 1 : 0);
+    start.moves.join(' '), start.moves.length, creator, bots.w, bots.b, rated ? 1 : 0, (body.fair_view ?? cfg.anticheat_fair_view) ? 1 : 0);
   const g = load(id);
   const out = { ...state(g) };
   // The server plays the engine side, so its token is never handed out.
@@ -1839,9 +1851,29 @@ function acStats() {
 }
 
 /** Both sides of one game, with per-move detail. */
-function acGame(id) {
-  if (!ID_RE.test(id || '') || !q.get.get(id)) throw err(404, 'not_found', `No game with id "${id}"`);
-  return { game_id: id, sides: qac.get.all(id).map((a) => acView(a, true)) };
+/**
+ * Fair-play data of one game: the scan reports of its sides, plus what the server records while it runs (live):
+ * think time per played ply and how often / how long each side left the tab.
+ * admin: the asking account. An admin who plays in an ongoing game sees nothing unless the game's fair_view rule is on.
+ */
+function acGame(id, admin = null) {
+  const row = (ID_RE.test(id || '') && (live.get(id)?.row ?? q.get.get(id))) || null;
+  if (!row) throw err(404, 'not_found', `No game with id "${id}"`);
+  if (admin && row.status === 'ongoing' && row.fair_view !== 1 && [row.white_user, row.black_user].some((u) => same(u, admin))) {
+    throw err(403, 'fair_view_off', 'You play in this game and its rules don’t let players who are admins see fair-play data before it ends');
+  }
+  let focus = {};
+  try {
+    focus = JSON.parse(row.focus || '{}');
+  } catch { /* old or broken value */ }
+  const away = (c) => (focus[c] ? { blurs: focus[c].blurs ?? 0, away_ms: focus[c].away_ms ?? 0 } : { blurs: 0, away_ms: 0 });
+  return {
+    game_id: id,
+    status: row.status,
+    sides: qac.get.all(id).map((a) => acView(a, true)),
+    // times[k] = ms ply start_ply + k + 1 took (a side's first move includes waiting for the opponent to join).
+    live: { start_ply: row.start_ply || 0, times: row.move_times ? row.move_times.split(' ').map(Number) : [], focus: { white: away('w'), black: away('b') } },
+  };
 }
 
 /** Totals for one account over its scanned games, plus its latest reports. */
@@ -1987,7 +2019,7 @@ function mcpBackend(req, signal) {
     isAdmin: async () => isAdmin(await me().catch(() => null)),
     anticheat: {
       list: async (opts) => (await mcpAdmin(), acList(opts)),
-      game: async (id) => (await mcpAdmin(), acGame(id)),
+      game: async (id) => (await mcpAdmin(), acGame(id, await me())),
       player: async (user) => (await mcpAdmin(), acPlayer(user)),
       review: async (id, side, review, note) => acReview(await mcpAdmin(), id, side, review, note),
       scan: async (id) => acRescan(await mcpAdmin(), id),
@@ -2256,7 +2288,7 @@ async function handleAnticheatAdmin(req, res, m, url) {
     return send(res, 200, acList({ flagged: p.get('flagged') === '1', review: p.get('review') || null, user: p.get('user') || null, status: p.get('status') || null,
       before: Number.parseInt(p.get('before'), 10) || 0, limit: Number.parseInt(p.get('limit'), 10) || 100 }));
   }
-  if (!action) return send(res, 200, acGame(id));
+  if (!action) return send(res, 200, acGame(id, admin));
   if (action === 'scan') return send(res, 200, acRescan(admin, id));
   const body = await readJson(req);
   return send(res, 200, acReview(admin, id, body.side, body.review ?? null, body.note));
@@ -2338,8 +2370,9 @@ async function handle(req, res) {
     leaderboard: () => leaderboard(url.searchParams.get('kind') || 'overall', url.searchParams.get('limit')),
     live: () => liveGames(url.searchParams.get('limit')),
     recent: () => recentGames(url.searchParams.get('limit')),
+    defaults: () => ({ fair_view: cfg.anticheat_fair_view }), // prefills the web client's New game dialog
   };
-  const named = /^\/api\/games\/(stats|leaderboard|live|recent|mine)\/?$/.exec(url.pathname)?.[1];
+  const named = /^\/api\/games\/(stats|leaderboard|live|recent|mine|defaults)\/?$/.exec(url.pathname)?.[1];
   if (named) {
     const want = named === 'mine' ? 'POST' : 'GET';
     if (req.method !== want) {

@@ -207,3 +207,35 @@ test('admin actions land in the audit log; the server log is readable', async ()
   assert.ok(log.server.some((l) => l.text.includes('bot api on')));
   assert.equal((await rest('/admin/log', { user: 'alice' })).status, 403);
 });
+
+test('fair play in the game view: live think times and tab leaving; an admin who plays sees them only with the fair_view rule', async () => {
+  WEB_ADMINS.add('helper'); // an admin who doesn't play (an earlier test takes the rights away)
+  assert.deepEqual((await rest('/defaults')).data, { fair_view: false });
+  // boss (admin) plays white against alice; the rule is off by default.
+  const { data: g } = await rest('', { method: 'POST', body: { me: 'white' }, user: 'boss' });
+  assert.equal(g.fair_view, false);
+  await rest(`/${g.game_id}/claim`, { method: 'POST', body: { token: g.black_token }, user: 'alice' });
+  await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.white_token, move: 'e2e4' } });
+  await rest(`/${g.game_id}/focus`, { method: 'POST', body: { token: g.black_token, blurs: 2, away_ms: 3000 } });
+  await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.black_token, move: 'e7e5' } });
+  assert.equal((await rest(`/admin/anticheat/${g.game_id}`, { user: 'boss' })).data.error, 'fair_view_off');
+  assert.equal((await rest(`/admin/anticheat/${g.game_id}`, { user: 'alice' })).status, 403);
+  const seen = (await rest(`/admin/anticheat/${g.game_id}`, { user: 'helper' })).data;
+  assert.equal(seen.status, 'ongoing');
+  assert.equal(seen.live.times.length, 2);
+  assert.deepEqual(seen.live.focus.black, { blurs: 2, away_ms: 3000 });
+  assert.deepEqual(seen.live.focus.white, { blurs: 0, away_ms: 0 });
+  // Once it ends the player who is an admin sees it too.
+  await rest(`/${g.game_id}/resign`, { method: 'POST', body: { token: g.white_token } });
+  assert.equal((await rest(`/admin/anticheat/${g.game_id}`, { user: 'boss' })).status, 200);
+  // With the rule on (asked for, or the site default), during play as well.
+  const { data: h } = await rest('', { method: 'POST', body: { me: 'black', fair_view: true }, user: 'boss' });
+  assert.equal(h.fair_view, true);
+  assert.equal((await rest(`/admin/anticheat/${h.game_id}`, { user: 'boss' })).status, 200);
+  assert.equal((await rest('', { method: 'POST', body: { fair_view: 'yes' } })).data.error, 'invalid_fair_view');
+  await rest('/admin/settings', { method: 'POST', body: { key: 'anticheat_fair_view', value: true }, user: 'boss' });
+  assert.deepEqual((await rest('/defaults')).data, { fair_view: true });
+  assert.equal((await rest('', { method: 'POST', body: { me: 'white' }, user: 'boss' })).data.fair_view, true);
+  await rest('/admin/settings', { method: 'POST', body: { key: 'anticheat_fair_view', value: null }, user: 'boss' });
+  WEB_ADMINS.delete('helper');
+});

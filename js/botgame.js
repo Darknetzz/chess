@@ -115,6 +115,8 @@ export const botApi = {
   leaderboard: (kind, limit = 50) => req(`leaderboard?kind=${encodeURIComponent(kind)}&limit=${limit}`),
   live: (limit = 20) => req(`live?limit=${limit}`),
   recent: (limit = 20) => req(`recent?limit=${limit}`),
+  /** Server defaults for new games: { fair_view }. */
+  defaults: () => req('defaults'),
   /** Ongoing games of these player tokens, each with the side it plays ("you"). */
   mine: async (tokens) => {
     // The server takes up to 100 tokens a call: a browser that has joined more games asks in batches.

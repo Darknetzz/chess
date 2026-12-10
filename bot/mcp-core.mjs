@@ -72,6 +72,7 @@ export const ALL_TOOLS = [
         premoves: { type: 'boolean', description: 'Allow players to queue moves (premoves) in the web client. Default true' },
         eval_bar: { type: 'boolean', description: 'Allow players to show the Stockfish evaluation bar (winning chances) in the web client. Default false' },
         analysis: { type: 'boolean', description: 'Allow players to use full Stockfish analysis (best move + line) in the web client. Default false' },
+        fair_view: { type: 'boolean', description: 'Let a player who is a site admin see this game\'s fair-play data (think times, leaving the tab) while it runs. Admins who don\'t play always can. Default: the site setting (ANTICHEAT_FAIR_VIEW)' },
         rated: { type: 'boolean', description: "Ranked (true) or casual (false: recorded, off the leaderboards). Default: ranked when you play as a bot account (X-Api-Key of an account marked as a bot), else casual. In a ranked game every side but Stockfish must be an account: a bot account (you, by its key) or a logged-in user in the browser; games with a bot are rated on the separate bots ladder. Always casual with eval_bar, analysis or a custom start position" },
         auto_takeback: { type: 'boolean', description: "Grant the user's takeback requests at once, without you accepting (the user's side with human_side, else both sides). Default false: you answer requests, and may offer takebacks yourself" },
         white_name: str('Display name for white (max 40 chars)', { maxLength: 40 }),
@@ -256,7 +257,8 @@ export const ADMIN_TOOLS = [
   {
     name: 'anticheat_game',
     title: 'Fair-play report of a game (admin)',
-    description: 'Admin only. Fair-play report of both human sides of one game, with per-move engine rank and centipawn loss.',
+    description: 'Admin only. Fair-play report of both human sides of one game, with per-move engine rank and centipawn loss, plus the think time of each move and ' +
+      'tab leaving per side (also while the game runs; refused in an ongoing game you play in unless its fair_view rule is on).',
     inputSchema: { type: 'object', properties: { game_id: GAME_ID }, required: ['game_id'], additionalProperties: false },
     annotations: RO,
   },
@@ -424,7 +426,7 @@ export function describe(s, link) {
     : `Move time ${s.move_time_ms} ms`;
   lines.push(`Players: white ${name('white')}, black ${name('black')}. ${time}. Watch: ${link(s.game_id)}`);
   const rule = s.clock ? `clock ${tc(s.clock)}` : `${sec(s.move_time_ms)}s per move`;
-  lines.push(`Rules: ${s.rated === false ? 'casual' : 'ranked'}${s.unrated === 'guest' && s.status === 'ongoing' ? ' (counts once both sides are accounts)' : s.unrated && s.rated !== false ? ` (not rated: ${s.unrated})` : ''}, ${rule}, premoves ${s.premoves === false ? 'off' : 'allowed'}, eval bar ${s.eval_bar ? 'allowed' : 'off'}, analysis ${s.analysis ? 'allowed' : 'off'} (web client)${s.auto_takeback ? `, takebacks by ${s.auto_takeback} granted at once` : ''}.`);
+  lines.push(`Rules: ${s.rated === false ? 'casual' : 'ranked'}${s.unrated === 'guest' && s.status === 'ongoing' ? ' (counts once both sides are accounts)' : s.unrated && s.rated !== false ? ` (not rated: ${s.unrated})` : ''}, ${rule}, premoves ${s.premoves === false ? 'off' : 'allowed'}, eval bar ${s.eval_bar ? 'allowed' : 'off'}, analysis ${s.analysis ? 'allowed' : 'off'} (web client), fair-play data ${s.fair_view ? 'visible' : 'hidden'} to admins who play in it until the end${s.auto_takeback ? `, takebacks by ${s.auto_takeback} granted at once` : ''}.`);
   const o = s.offers || {};
   const tail = (c, verb) => (!s.you ? '' : c === s.you ? ' (yours, waiting for the opponent)' : `: answer with ${verb} accept or decline`);
   if (o.draw) lines.push(`Draw offered by ${o.draw}${tail(o.draw, 'draw')}.`);
@@ -476,6 +478,10 @@ async function callTool(backend, name, a = {}, link) {
       if (a.analysis !== undefined) {
         if (typeof a.analysis !== 'boolean') fail('"analysis" must be a boolean');
         opts.analysis = a.analysis;
+      }
+      if (a.fair_view !== undefined) {
+        if (typeof a.fair_view !== 'boolean') fail('"fair_view" must be a boolean');
+        opts.fair_view = a.fair_view;
       }
       if (a.rated !== undefined) {
         if (typeof a.rated !== 'boolean') fail('"rated" must be a boolean');
@@ -748,7 +754,15 @@ ${describe(s, link)}`,
     }
     case 'anticheat_game': {
       const d = await backend.anticheat.game(reqStr(a.game_id, 'game_id'));
-      return { s: d, text: d.sides.map(reportText).join('\n') || `No fair-play report for game ${d.game_id} (not finished, no human side, or not scanned: try anticheat_scan).` };
+      const lv = d.live;
+      const secs = (ms) => `${Math.round(ms / 100) / 10}s`;
+      const liveText = lv && (lv.times.length || lv.focus.white.blurs || lv.focus.black.blurs)
+        ? `\nThink times by ply: ${lv.times.map((ms, k) => `${lv.start_ply + k + 1}:${secs(ms)}`).join(' ') || '-'}`
+          + `\nLeft the tab: white ${lv.focus.white.blurs}x (${secs(lv.focus.white.away_ms)}), black ${lv.focus.black.blurs}x (${secs(lv.focus.black.away_ms)})`
+        : '';
+      const reports = d.sides.map(reportText).join('\n')
+        || `No fair-play report for game ${d.game_id} (${d.status === 'ongoing' ? 'still being played: scans run once it ends' : 'no human side, or not scanned: try anticheat_scan'}).`;
+      return { s: d, text: reports + liveText };
     }
     case 'anticheat_player': {
       const p = await backend.anticheat.player(reqStr(a.user, 'user'));

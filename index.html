@@ -91,6 +91,16 @@
         <ul class="net-players" id="net-players"></ul>
         <div class="net-offers" id="net-offers" hidden></div>
         <ul class="net-rules" id="net-rules" aria-label="Game settings"></ul>
+        <section class="fair-panel" id="fair-panel" hidden aria-label="Fair play (admins only)">
+          <div class="fair-top">
+            <span class="fair-title"><i data-icon="shield"></i>Fair play <span class="muted">admins only</span></span>
+            <label class="check"><input type="checkbox" id="fair-marks"> Move marks</label>
+            <button type="button" id="fair-void" class="fp-btn" title="Void the game: drop it from ratings and stats" aria-label="Void the game" hidden><i data-icon="ban"></i></button>
+          </div>
+          <ul class="fair-sides" id="fair-sides"></ul>
+          <p class="hint-text" id="fair-note"></p>
+          <p class="hint-text fair-legend"><span class="fp-key fp-r1"></span>engine's 1st choice <span class="fp-key fp-r23"></span>2nd/3rd <span class="fp-key fp-r0"></span>other (scanned moves only); time = think time</p>
+        </section>
         <div class="net-share" id="net-invite" hidden>
           <span class="net-label">Invite link: opens the game as <b id="net-invite-side"></b></span>
           <div class="copy-row"><input id="net-invite-url" readonly><button type="button" data-copy="#net-invite-url" title="Copy"><i data-icon="copy"></i></button></div>
@@ -271,6 +281,7 @@
         </div>
         <p class="ng-online ng-clock-note muted">Clocks start once both sides have made their first move; a side that doesn't make its first move in time aborts the game.</p>
         <label class="ng-online check"><input type="checkbox" id="ng-premoves"> Allow premoves (queue moves during the opponent's turn)</label>
+        <label class="ng-online check" title="Admins who don't play can always see it; this is about a player who is an admin"><input type="checkbox" id="ng-fair-view"> Let a player who is a site admin see fair-play data (think times, leaving the tab) during the game</label>
         <label class="engine-mode"><span class="ttl" id="ng-engine-ttl">Stockfish help</span><select id="ng-engine"></select></label>
         <p class="muted">Eval bar: winning chances. Full analysis: best move + evaluation. Either marks the game as assisted.</p>
         <label class="ng-online"><span class="ttl"><i data-icon="trophy"></i>Game type</span>

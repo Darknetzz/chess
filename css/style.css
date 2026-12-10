@@ -360,6 +360,15 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 }
 .moves .mv.cur { background: var(--accent); color: #fff; }
 .moves .mv.empty { color: var(--muted); }
+/* Fair-play marks (admins): think time on the right, engine rank as a bar on the left */
+.moves .mv.fp { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.moves .fp-t { font-size: 11px; font-weight: 400; color: var(--muted); }
+.moves .mv.cur .fp-t { color: color-mix(in srgb, #fff 80%, transparent); }
+.mv.fp-r1, .fp-key.fp-r1 { box-shadow: inset 3px 0 0 #d9822b; }
+.mv.fp-r23, .fp-key.fp-r23 { box-shadow: inset 3px 0 0 color-mix(in srgb, #d9822b 45%, transparent); }
+.mv.fp-r0, .fp-key.fp-r0 { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 60%, transparent); }
+.fp-key { display: inline-block; width: 10px; height: 10px; margin: 0 3px 0 6px; vertical-align: -1px; background: var(--btn); }
+.fp-key:first-child { margin-left: 0; }
 
 .hint-text { margin: 0; font-size: 12px; color: var(--muted); }
 .keys-title { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
@@ -555,6 +564,22 @@ button[hidden] { display: none; }
 .net-offer > button { flex: 1; }
 .net-offer.mine { border-color: var(--border); color: var(--muted); }
 .net-share { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.fair-panel { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed #d9822b; border-radius: 6px; font-size: 12px; }
+.fair-top { display: flex; align-items: center; gap: 8px; }
+.fair-title { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; margin-right: auto; }
+.fair-title .icon { width: 14px; height: 14px; color: #d9822b; }
+.fair-top .check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.fair-sides { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.fair-sides li { display: flex; flex-direction: column; gap: 2px; }
+.fp-head { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.fp-head .side-king { width: 18px; height: 18px; flex: none; }
+.fp-acts { display: inline-flex; gap: 2px; margin-left: auto; }
+.fp-btn { display: inline-flex; padding: 3px; }
+.fp-btn .icon { width: 14px; height: 14px; }
+.fp-badge { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 17px; background: var(--btn); color: var(--muted); }
+.fp-badge.ok { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+.fp-badge.warn { background: color-mix(in srgb, #d9822b 22%, transparent); color: #b8661a; }
+.fp-badge.bad { background: color-mix(in srgb, #c62828 20%, transparent); color: #c62828; }
 .copy-row { display: flex; gap: 4px; }
 .copy-row[hidden] { display: none; }
 .copy-row input { flex: 1; min-width: 0; font: 12px ui-monospace, monospace; }
