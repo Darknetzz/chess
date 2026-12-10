@@ -3,6 +3,7 @@
 /* global $ */
 import { api } from './api.js';
 import { botApi } from './botgame.js';
+import { pieceUrl } from './board.js';
 import { avatarHtml, playerHtml, noteAvatar, kindOfName } from './avatar.js';
 import { esc, endText, ratedText, USERNAME_RE } from './util.js';
 
@@ -16,9 +17,12 @@ const ROWS = [
   ['bots', 'vs bots'],
   ['stockfish', 'vs Stockfish'],
   ['others', 'vs guests'],
-  ['white', 'as White'],
-  ['black', 'as Black'],
+  ['white', () => `as ${kingImg('white')}`],
+  ['black', () => `as ${kingImg('black')}`],
 ];
+const COLOR_NAME = { white: 'White', black: 'Black' };
+/** King of that colour as a small picture, in place of the word. */
+const kingImg = (color) => (COLOR_NAME[color] ? `<img class="side-king" src="${pieceUrl(color[0], 'k')}" alt="${COLOR_NAME[color]}" title="${COLOR_NAME[color]}">` : esc(color));
 const OUTCOME = { win: 'Won', draw: 'Draw', loss: 'Lost' };
 
 export const profileLink = (user) => {
@@ -93,7 +97,8 @@ export function initProfile({ onAvatarChange, canEdit = () => false, onEdit }) {
 
   function renderHead(p) {
     $('#profile-avatar').html(avatarHtml({ name: p.username, user: p.username }, 'xl', false));
-    $('#profile-name').html(`${esc(p.username)}${p.bot ? ' <span class="badge bot-badge" title="Bot account: a program plays it">Bot</span>' : ''}`);
+    $('#profile-name').html(`${esc(p.name || p.username)}${p.bot ? ' <span class="badge bot-badge" title="Bot account: a program plays it">Bot</span>' : ''}`);
+    $('#profile-user').text(p.name && p.name !== p.username ? p.username : '');
     $('#profile-since').text(p.createdAt ? `Member since ${new Date(p.createdAt * 1000).toLocaleDateString([], { dateStyle: 'medium' })}` : '');
     $('#profile-edit').prop('hidden', !mine());
     $('#profile-account-edit').prop('hidden', !onEdit || !canEdit(p.username));
@@ -110,7 +115,7 @@ export function initProfile({ onAvatarChange, canEdit = () => false, onEdit }) {
     const pct = (r) => (r.games ? `${Math.round((100 * (r.wins + r.draws / 2)) / r.games)}%` : '–');
     $('#profile-stats').html(`<table class="profile-table">
       <thead><tr><th></th><th>Games</th><th class="w">Won</th><th>Drawn</th><th class="l">Lost</th><th title="Wins plus half the draws">Score</th></tr></thead>
-      <tbody>${ROWS.filter(([k]) => s[k]).map(([k, label]) => `<tr${k === 'total' ? ' class="total"' : ''}><th>${label}</th><td>${s[k].games}</td><td class="w">${s[k].wins}</td><td>${s[k].draws}</td><td class="l">${s[k].losses}</td><td>${pct(s[k])}</td></tr>`).join('')}</tbody>
+      <tbody>${ROWS.filter(([k]) => s[k]).map(([k, label]) => `<tr${k === 'total' ? ' class="total"' : ''}><th>${typeof label === 'function' ? label() : label}</th><td>${s[k].games}</td><td class="w">${s[k].wins}</td><td>${s[k].draws}</td><td class="l">${s[k].losses}</td><td>${pct(s[k])}</td></tr>`).join('')}</tbody>
     </table>
     <p class="muted profile-note">Online games played while logged in. Ranked = counted toward a rating (games with a bot account on the Bots ladder); casual = everything else (casual by choice, Stockfish help, custom start, and older ranked games against a guest, shown as unrated). Aborted games don't count.</p>`);
     $('#profile-recent-title').prop('hidden', !s.recent.length);
@@ -121,7 +126,7 @@ export function initProfile({ onAvatarChange, canEdit = () => false, onEdit }) {
       const cls = g.outcome === 'win' ? ' won' : g.outcome === 'loss' ? ' lost' : '';
       return `<div class="game-row${cls}">
         <div class="game-info"><div class="game-players"><span class="badge o-${esc(g.outcome)}">${OUTCOME[g.outcome] || esc(g.outcome)}</span>
-          <span class="muted">as ${esc(g.color)} vs</span> ${playerHtml(opp)}</div>
+          <span class="muted">as</span> ${kingImg(g.color)} <span class="muted">vs</span> ${playerHtml(opp)}</div>
           <div class="game-sub muted">${esc(date)} · ${esc(endText(g.status, g.reason))} · ${esc(ratedText(g))}</div></div>
         <div class="game-actions"><a class="btn" href="./?game=${encodeURIComponent(g.game_id)}">View</a></div>
       </div>`;

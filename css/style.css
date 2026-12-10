@@ -712,6 +712,9 @@ dialog.profile-dialog { width: min(560px, 94vw); }
 .profile-table tr.total th, .profile-table tr.total td { font-weight: 600; }
 .profile-table .w { color: var(--win); }
 .profile-table .l { color: var(--loss); }
+.profile-table .side-king, #profile-recent .side-king { width: 18px; height: 18px; vertical-align: -4px; }
+.profile-head .profile-user { font-size: 12px; margin-bottom: 2px; }
+.profile-head .profile-user:empty { display: none; }
 .profile-note { margin: 6px 0 0; font-size: 12px; }
 .profile-dialog h3 { margin: 14px 0 6px; font-size: 14px; }
 .profile-dialog h3[hidden] { display: none; }

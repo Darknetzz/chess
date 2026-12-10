@@ -3,21 +3,23 @@ declare(strict_types=1);
 require __DIR__ . '/_lib.php';
 
 // Public profile of an account, and its picture.
-//   GET  ?u=name            {username, createdAt, avatar, bot}  (avatar: version number, 0 = none; bot: a bot account)
+//   GET  ?u=name            {username, name, createdAt, avatar, bot}  (name: display name or null; avatar: version number, 0 = none; bot: a bot account)
 //   GET  ?u=name&avatar=1   the picture itself (204 when none)
 //   POST {avatar: base64}   set your own picture (session)
 //   DELETE                  remove it
 
 function own_profile(int $uid): array
 {
-    $st = db()->prepare('SELECT username, created_at, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE id = ?');
+    $st = db()->prepare('SELECT username, created_at, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot, settings FROM users WHERE id = ?');
     $st->execute([$uid]);
     return profile_out($st->fetch() ?: fail(404, 'No such player'));
 }
 
 function profile_out(array $r): array
 {
-    return ['username' => $r['username'], 'createdAt' => (int)$r['created_at'], 'avatar' => $r['has_avatar'] ? (int)$r['avatar_v'] : 0, 'bot' => (int)$r['is_bot'] === 1];
+    $s = json_decode((string)($r['settings'] ?? ''), true);
+    $name = is_array($s) && is_string($s['playerName'] ?? null) ? trim($s['playerName']) : '';
+    return ['username' => $r['username'], 'name' => $name !== '' ? $name : null, 'createdAt' => (int)$r['created_at'], 'avatar' => $r['has_avatar'] ? (int)$r['avatar_v'] : 0, 'bot' => (int)$r['is_bot'] === 1];
 }
 
 switch (method()) {
@@ -46,7 +48,7 @@ switch (method()) {
             echo $bytes;
             exit;
         }
-        $st = db()->prepare('SELECT username, created_at, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE username = ?');
+        $st = db()->prepare('SELECT username, created_at, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot, settings FROM users WHERE username = ?');
         $st->execute([$name]);
         respond(profile_out($st->fetch() ?: fail(404, 'No such player')));
 
