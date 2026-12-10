@@ -986,6 +986,7 @@ function applySettings() {
   const s = state.settings;
   Settings.apply(s);
   setPieceSet(s.pieceSet);
+  if (remote) renderNet(); // side kings use the piece set
   // Restart a running analysis with the new engine options (refreshAnalysis picks it up).
   if (analyzer.configure({ threads: s.engineThreads, hash: s.engineHash, depth: s.analysisDepth })) analysisKey = null;
 }
@@ -1686,9 +1687,10 @@ function renderNet() {
     const engineHere = netEngineSide() === c;
     const live = s?.status === 'ongoing';
     const on = live && (you || engineHere || !!p.connected);
-    const tags = [COLOR_NAME[c], you && 'you', (p.engine || engineHere) && 'engine', p.bot && 'bot account', live && !on && 'not connected'].filter(Boolean).join(' · ');
+    const tags = [you && 'you', (p.engine || engineHere) && 'engine', p.bot && 'bot account', live && !on && 'not connected'].filter(Boolean).join(' · ');
     const cls = s?.status === 'ongoing' && s.turn === side ? 'to-move' : '';
     return `<li class="${cls}"><span class="dot${on ? ' on' : ''}" title="${on ? 'Connected' : 'Not connected'}"></span>`
+      + `<img class="side-king" src="${pieceUrl(c, 'k')}" alt="${COLOR_NAME[c]}" title="${COLOR_NAME[c]}">`
       + `${avatarHtml(who[c], 'sm')}<span class="name"${who[c].user ? ` data-user="${esc(who[c].user)}"` : ''}>${esc(who[c].name)}</span><span class="tag">${tags}</span>`
       + (you && live ? `<button type="button" class="link rename" title="Change your name" aria-label="Change your name">${icon('pencil')}</button>` : '')
       + '</li>';
