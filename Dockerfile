@@ -1,4 +1,4 @@
-FROM php:8.5.12-apache
+FROM php:8.6.0-apache
 
 # mod_headers/deflate for .htaccess caching + compression; allow .htaccess overrides.
 RUN a2enmod headers deflate proxy proxy_http \
@@ -8,6 +8,12 @@ RUN a2enmod headers deflate proxy proxy_http \
  && echo 'ServerSignature Off' >> /etc/apache2/conf-enabled/zz-hardening.conf \
  && echo 'expose_php = Off' > "$PHP_INI_DIR/conf.d/zz-chess.ini" \
  && mkdir -p /data && chown www-data:www-data /data
+
+# PHP 8.6 images no longer bundle mbstring.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libonig-dev \
+ && docker-php-ext-install mbstring \
+ && rm -rf /var/lib/apt/lists/*
 
 COPY --chown=www-data:www-data index.html admin.html .htaccess /var/www/html/
 COPY --chown=www-data:www-data css /var/www/html/css

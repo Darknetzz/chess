@@ -9,7 +9,7 @@ Browser chess against a friend (invite link), Stockfish or your own bot, all ref
 - Rules/SAN/FEN/PGN: [chess.js](https://github.com/jhlywa/chess.js) 1.4.0, vendored in `vendor/chess.js/` (shared by the browser and the bot API server)
 - UI: jQuery 4.0.0 (jsDelivr, SRI-pinned) + hand-written board (`js/board.js`)
 - Bot: [Stockfish.js](https://github.com/nmrugg/stockfish.js) 19.0.1 lite WASM, vendored in `vendor/stockfish/` (Web Workers can't load cross-origin from a CDN). The bot uses the single-threaded build; analysis uses the multi-threaded one when the page is cross-origin isolated (see Hosting), else falls back to single-threaded
-- Backend: plain PHP 8.5 + SQLite (`api/`), only needed for accounts
+- Backend: plain PHP 8.6 + SQLite (`api/`), only needed for accounts
 - Bot API: Node 26 with built-ins only (`node:http`, `node:sqlite`), `bot/server.mjs`. It is the referee for games between external bots and/or humans.
 
 ## Features
@@ -69,7 +69,7 @@ docker build -t darknetz/chess:latest . && docker build -f bot/Dockerfile -t dar
 ## Host on Apache / nginx
 Copy `index.html`, `.htaccess`, `api/`, `css/`, `js/`, `img/`, `vendor/` into the docroot (subdirectories work; all paths are relative).
 
-- Needs **PHP 8.5** with `pdo_sqlite` for `api/*.php`. Set `DATA_DIR` to a writable directory **outside** the docroot (default: `data/` next to `api/`, protected by `.htaccess`).
+- Needs **PHP 8.6** with `pdo_sqlite` for `api/*.php`. Set `DATA_DIR` to a writable directory **outside** the docroot (default: `data/` next to `api/`, protected by `.htaccess`).
 - **Apache 2.4**: `.htaccess` sets the WASM MIME type, compression, caching and blocks `data/` (needs `AllowOverride FileInfo Indexes AuthConfig Limit`; `mod_headers`/`mod_deflate` optional).
 - **Multi-threaded analysis** needs the page served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (set by `.htaccess` with `mod_headers`, and in `nginx.conf`). Without them analysis runs on one thread. A reverse proxy in front must pass these through. Any cross-origin resource you add must then send CORS or `Cross-Origin-Resource-Policy`.
 - **nginx**: see `nginx.conf` (php-fpm `fastcgi_pass`, `/data` denied, `/api/games` proxied to the bot service). Stock `mime.types` already maps `.wasm`.

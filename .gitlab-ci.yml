@@ -18,7 +18,7 @@ stages: [test, publish, release]
 
 lint-php:
   stage: test
-  image: php:8.5.12-cli-alpine
+  image: php:8.6.0-cli-alpine
   script:
     - for f in api/*.php; do php -l "$f"; done
 
