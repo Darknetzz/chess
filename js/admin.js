@@ -518,15 +518,15 @@ function renderBotSettings(v) {
     if (d.kind === 'secret') {
       const src = d.override === 'set' ? 'set here' : d.override === 'off' ? 'off (here)' : d.env_set ? 'from env' : 'off';
       now = d.active ? `${badge('on', 'ok')} <span class="muted">${src}</span>` : `${badge('off')} <span class="muted">${src}</span>`;
-      edit = `<input type="password" class="s-input" placeholder="New value" autocomplete="off">
-        ${btn('s-save', 'check', 'Save this value')}${d.key === 'mcp_token' ? btn('s-gen', 'sparkles', 'Generate a random token') : ''}${btn('s-off', 'ban', 'Turn off')}`;
+      edit = `<input type="password" class="s-input" placeholder="New value (Enter to save)" autocomplete="off">
+        ${d.key === 'mcp_token' ? btn('s-gen', 'sparkles', 'Generate a random token') : ''}${btn('s-off', 'ban', 'Turn off')}`;
     } else if (d.kind === 'bool') {
       now = `${d.value ? badge('on', 'ok') : badge('off')}${d.override !== null ? ` <span class="muted">overridden</span>` : ''}`;
-      edit = `<label class="s-bool"><input type="checkbox" class="s-input"${(d.override ?? d.value) ? ' checked' : ''}> on</label>${btn('s-save', 'check', 'Save override')}`;
+      edit = `<label class="s-bool"><input type="checkbox" class="s-input"${(d.override ?? d.value) ? ' checked' : ''}> on</label>`;
     } else {
       now = `<b>${esc(d.value === '' ? '—' : d.value)}</b>${d.override !== null ? ` <span class="muted">overridden</span>` : ''}`;
       const val = d.override ?? '';
-      edit = `<input class="s-input" ${d.kind === 'int' ? `type="number" min="${d.min}" max="${d.max}"` : ''} value="${esc(val)}" placeholder="${esc(d.kind === 'int' ? `${d.min}–${d.max}` : 'comma-separated')}">${btn('s-save', 'check', 'Save override')}`;
+      edit = `<input class="s-input" ${d.kind === 'int' ? `type="number" min="${d.min}" max="${d.max}"` : ''} value="${esc(val)}" placeholder="${esc(d.kind === 'int' ? `${d.min}–${d.max}` : 'comma-separated')}">`;
     }
     const reset = d.override !== null ? btn('s-env', 'undo-2', 'Use env: drop the override') : '';
     return `<tr data-key="${d.key}" data-kind="${d.kind}"><td><code>${d.env}</code><br><span class="muted">${esc(d.label)}</span></td>
@@ -543,9 +543,8 @@ async function saveBotSetting(key, value) {
 
 $('#bot-settings').on('click', 'button[data-act]', async (e) => {
   const tr = e.currentTarget.closest('tr');
-  const { key, kind } = tr.dataset;
+  const { key } = tr.dataset;
   const act = e.currentTarget.dataset.act;
-  const input = tr.querySelector('.s-input');
   try {
     if (act === 's-env') return await saveBotSetting(key, null);
     if (act === 's-off') {
@@ -560,12 +559,24 @@ $('#bot-settings').on('click', 'button[data-act]', async (e) => {
       showSecret('New MCP token', 'Shown once: put it in your MCP clients as "Authorization: Bearer <token>".', token);
       return;
     }
+  } catch (err) {
+    fail(err);
+  }
+});
+
+// Overrides save as soon as they change: checkboxes on toggle, fields on Enter or when they lose focus.
+// An emptied field drops the override (secrets: ignored; use Turn off).
+$('#bot-settings').on('change', '.s-input', async (e) => {
+  const input = e.currentTarget;
+  const { key, kind } = input.closest('tr').dataset;
+  try {
     if (kind === 'bool') return await saveBotSetting(key, input.checked);
     const raw = input.value.trim();
-    if (raw === '') return alertDialog(kind === 'secret' ? 'Enter a value, or use Turn off.' : 'Enter a value, or use "Use env" to drop the override.');
+    if (raw === '') return kind === 'secret' ? undefined : await saveBotSetting(key, null);
     await saveBotSetting(key, kind === 'int' ? Number(raw) : raw);
   } catch (err) {
     fail(err);
+    bot('settings').then(renderBotSettings, () => {}); // put the field back to what is stored
   }
 });
 
