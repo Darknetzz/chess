@@ -14,8 +14,14 @@ body.admin { min-height: 100vh; }
 .admin-filters select, .admin-filters input { width: auto; min-width: 180px; }
 .hint-text { font-size: 13px; color: var(--muted); }
 
+#ov-cards { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.ov-group { flex: var(--n) 1 calc(var(--n) * 160px); min-width: 0; }
+.ov-group h3, .admin-pane h3:has(> .icon) { display: flex; align-items: center; gap: 8px; }
+.ov-group h3 { margin-top: 4px; }
+.admin-pane h3 > .icon { color: var(--accent); }
 .ov-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.ov-card { display: flex; flex-direction: column; gap: 2px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.ov-card { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.ov-card > .icon { position: absolute; top: 12px; right: 12px; width: 18px; height: 18px; color: var(--muted); }
 .ov-card b { font-size: 22px; }
 .ov-card span { font-size: 12px; color: var(--muted); }
 table.kv { border-collapse: collapse; font-size: 14px; }

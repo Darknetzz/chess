@@ -68,22 +68,34 @@ loaders.overview = async () => {
   try {
     const [o, ver] = await Promise.all([bot('overview'), fetch(new URL('version.json', ROOT), { cache: 'no-store' }).then((r) => r.json()).catch(() => null)]);
     const g = o.games;
-    const card = (n, label) => `<div class="ov-card"><b>${esc(n)}</b><span>${esc(label)}</span></div>`;
-    $('#ov-cards').html([
-      card(g.total, 'games'), card(g.ongoing, 'ongoing'), card(o.live, 'live now (both connected)'), card(g.day, 'created today'),
-      card(g.week, 'created this week'), card(g.finished, 'finished'), card(g.aborted, 'aborted'), card(g.voided, 'voided'),
-      card(g.stockfish, 'vs Stockfish'), card(g.mcp, 'used via MCP'), card(o.rated_players.overall, 'rated players'),
-      card(ver ? `Build ${ver.build}` : '—', ver ? `version (${ver.date})` : 'version'),
-    ].join(''));
-    const pool = (p, label) => (p ? card(`${p.running}/${p.max_procs}`, `${label}: busy, ${p.queued} queued (depth ${p.max_depth}, ${p.max_ms} ms)`) : card('off', label));
+    const card = (ic, n, label) => `<div class="ov-card">${icon(ic)}<b>${esc(n)}</b><span>${esc(label)}</span></div>`;
+    const group = (ic, title, cards) => `<div class="ov-group" style="--n: ${cards.length}"><h3>${icon(ic)}${esc(title)}</h3><div class="ov-cards">${cards.join('')}</div></div>`;
+    const pool = (ic, p, label) => (p ? card(ic, `${p.running}/${p.max_procs}`, `${label}: busy, ${p.queued} queued (depth ${p.max_depth}, ${p.max_ms} ms)`) : card(ic, 'off', label));
     const fp = o.fair_play;
-    $('#ov-engines').html(pool(o.engines, 'Game engines') + pool(o.analysis, 'Analysis engines') + pool(o.scans, 'Fair-play scans')
-      + (fp ? card(fp.enabled ? fp.open : 'off', fp.enabled ? `fair-play flags to review (${fp.pending} scans waiting)` : 'fair play') : ''));
+    $('#ov-cards').html([
+      group('swords', 'Games', [
+        card('chess-king', g.total, 'games'), card('circle-play', g.ongoing, 'ongoing'), card('radio', o.live, 'live now (both connected)'),
+        card('circle-check', g.finished, 'finished'), card('circle-x', g.aborted, 'aborted'), card('ban', g.voided, 'voided'),
+      ]),
+      group('history', 'Activity', [card('calendar', g.day, 'created today'), card('calendar-range', g.week, 'created this week')]),
+      group('users', 'Players & clients', [
+        card('trophy', o.rated_players.overall, 'rated players'), card('bot', g.stockfish, 'vs Stockfish'), card('sparkles', g.mcp, 'used via MCP'),
+      ]),
+      group('cpu', 'Engines', [
+        pool('gauge', o.engines, 'Game engines'), pool('microscope', o.analysis, 'Analysis engines'), pool('shield-check', o.scans, 'Fair-play scans'),
+        ...(fp ? [card('flag', fp.enabled ? fp.open : 'off', fp.enabled ? `fair-play flags to review (${fp.pending} scans waiting)` : 'fair play')] : []),
+      ]),
+      group('server', 'Server', [
+        card('tag', ver ? `Build ${ver.build}` : '—', ver ? `version (${ver.date})` : 'version'),
+        card('clock', `${Math.floor(o.uptime_s / 3600)} h ${Math.floor(o.uptime_s / 60) % 60} min`, 'uptime'),
+        card('memory-stick', o.in_memory, 'games in memory'),
+      ]),
+    ].join(''));
     const c = o.config;
     const rows = [
       ['Default move time', fmtMs(c.default_move_time_ms)], ['Games per IP per hour', c.create_per_hour], ['Proxy hops', c.proxy_hops],
       ['Long-poll', fmtMs(c.wait_ms)], ['MCP endpoint', c.mcp ? 'on' : 'off (no MCP_TOKEN)'], ['MCP library key', c.mcp_library_key ? 'set' : 'not set'],
-      ['Elo', `start ${c.elo.start}, K ${c.elo.k}`], ['Games in memory', o.in_memory], ['Uptime', `${Math.floor(o.uptime_s / 3600)} h ${Math.floor(o.uptime_s / 60) % 60} min`],
+      ['Elo', `start ${c.elo.start}, K ${c.elo.k}`],
     ];
     $('#ov-config').html(rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join(''));
   } catch (e) {
