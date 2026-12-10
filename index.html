@@ -433,7 +433,7 @@
   <dialog id="settings-modal" class="wide-dialog">
     <h2><i data-icon="settings"></i>Settings</h2>
     <form id="settings-form" class="settings">
-      <fieldset>
+      <fieldset class="board-fieldset">
         <legend><i data-icon="layout-grid"></i>Board</legend>
         <label>Theme <select name="boardTheme"></select></label>
         <label class="custom-only">Light squares <input type="color" name="lightColor"></label>
@@ -453,6 +453,23 @@
         </label>
       </fieldset>
       <fieldset>
+        <legend><i data-icon="sliders-horizontal"></i>Behaviour</legend>
+        <label class="check"><input type="checkbox" name="showHints"> Show legal moves</label>
+        <label class="check"><input type="checkbox" name="showLastMove"> Highlight last move</label>
+        <label class="check"><input type="checkbox" name="showCheck"> Highlight check</label>
+        <label class="check"><input type="checkbox" name="autoQueen"> Always promote to queen</label>
+        <label class="check"><input type="checkbox" name="confirmActions"> Confirm new game / resign</label>
+        <label class="check"><input type="checkbox" name="confirmMove"> Confirm moves in online games</label>
+        <label class="engine-mode" title="Marks live games as assisted">Stockfish <select id="settings-engine"></select></label>
+        <label>Appearance
+          <select name="uiTheme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+      </fieldset>
+      <fieldset>
         <legend><i data-icon="volume-2"></i>Motion &amp; sound</legend>
         <label>Move animation
           <select name="animation">
@@ -469,26 +486,9 @@
       <fieldset>
         <legend><i data-icon="cpu"></i>Analysis engine</legend>
         <label>Threads <select name="engineThreads"></select></label>
-        <label>Hash <select name="engineHash"></select></label>
+        <label title="Memory for the engine's transposition table: positions it has already searched. More helps deep analysis a little; it uses that much RAM in this tab.">Hash <select name="engineHash"></select></label>
         <label>Search depth <input type="number" name="analysisDepth" min="10" max="60" step="1"></label>
         <p class="settings-note" id="engine-note"></p>
-      </fieldset>
-      <fieldset>
-        <legend><i data-icon="sliders-horizontal"></i>Behaviour</legend>
-        <label class="check"><input type="checkbox" name="showHints"> Show legal moves</label>
-        <label class="check"><input type="checkbox" name="showLastMove"> Highlight last move</label>
-        <label class="check"><input type="checkbox" name="showCheck"> Highlight check</label>
-        <label class="check"><input type="checkbox" name="autoQueen"> Always promote to queen</label>
-        <label class="check"><input type="checkbox" name="confirmActions"> Confirm new game / resign</label>
-        <label class="check"><input type="checkbox" name="confirmMove"> Confirm moves in online games</label>
-        <label class="engine-mode" title="Marks live games as assisted">Stockfish <select id="settings-engine"></select></label>
-        <label>Appearance
-          <select name="uiTheme">
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
       </fieldset>
       <fieldset class="apikey-fieldset" id="apikey-fieldset" hidden>
         <legend><i data-icon="key-round"></i>API keys</legend>
