@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { esc } from './util.js';
 import { icon } from './icons.js';
 import { confirmDialog, alertDialog } from './dialog.js';
+import { profileLink } from './profile.js';
 
 const API = new URL('../api/games/admin/', import.meta.url);
 const MARKS_KEY = 'chess.fairplay.marks';
@@ -68,8 +69,16 @@ function sideTimes(s, c) {
   return { n: own.length, mean, cv: mean > 0 ? sd / mean : null };
 }
 
-const badge = (text, cls = '') => `<span class="fp-badge ${cls}">${esc(text)}</span>`;
+const badge = (text, cls = '', title = '') => `<span class="fp-badge ${cls}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
 const btn = (act, ic, title, side) => `<button type="button" class="fp-btn" data-fp="${act}" data-side="${side}" title="${esc(title)}" aria-label="${esc(title)}">${icon(ic)}</button>`;
+/** One label + value row; cls colours the value (ok / warn / bad). */
+const stat = (label, value, cls = '', title = '') => `<dt>${esc(label)}</dt><dd class="${cls}"${title ? ` title="${esc(title)}"` : ''}>${value}</dd>`;
+
+// Colours only say where to look, not that something is wrong.
+const tabCls = (f) => (!f.blurs ? 'ok' : f.blurs >= 10 || f.away_ms >= 60_000 ? 'bad' : 'warn');
+const spreadCls = (t) => (t.cv != null && t.n >= 8 && t.cv < 0.3 ? 'warn' : '');
+const top1Cls = (x) => (x == null ? '' : x >= 0.7 ? 'bad' : x >= 0.55 ? 'warn' : 'ok');
+const acplCls = (x) => (x == null ? '' : x <= 10 ? 'bad' : x <= 20 ? 'warn' : 'ok');
 
 function sideHtml(s, side) {
   const c = side[0];
@@ -77,25 +86,40 @@ function sideHtml(s, side) {
   const r = data.sides.find((x) => x.side === side);
   const t = sideTimes(s, c);
   const f = data.live.focus[side];
-  const name = p.user ? `@${p.user}` : p.name || side;
-  let head = `<b>${esc(name)}</b>`;
-  if (p.engine || p.bot) head += ` <span class="muted">${p.engine ? 'Stockfish' : 'bot account'}</span>`;
-  const lines = [];
+  const me = api.user?.username?.toLowerCase();
+  const name = p.user
+    ? `<a class="fp-name" href="${esc(profileLink(p.user))}" data-user="${esc(p.user)}" title="${esc(p.user)}: view profile">@${esc(p.user)}</a>`
+    : `<span class="fp-name">${esc(p.name || (p.engine ? 'Stockfish' : side))}</span>`;
+  const role = p.engine ? badge('Stockfish', 'role')
+    : p.bot ? badge('bot account', 'role')
+    : !p.user ? badge('guest', 'role')
+    : p.user.toLowerCase() === me ? badge('you', 'role me') : '';
+  let verdict = '';
+  const rows = [];
+  let foot = '';
   if (r?.status === 'done') {
-    head += ` ${badge(`score ${r.score}`, r.flagged ? 'bad' : r.score >= 50 ? 'warn' : 'ok')}`;
-    if (r.review) head += ` ${badge(r.review, r.review === 'confirmed' ? 'bad' : 'ok')}`;
-    if (r.engine) lines.push(`Engine: top 1 <b>${pct(r.engine.top1)}</b>, top 3 ${pct(r.engine.top3)}, ACPL <b>${r.engine.acpl ?? '—'}</b> over ${r.engine.moves_scored} moves`);
-    if (r.note) lines.push(`Note${r.reviewer ? ` by ${esc(r.reviewer)}` : ''}: ${esc(r.note)}`);
+    verdict = badge(`score ${r.score}`, r.flagged ? 'bad' : r.score >= 50 ? 'warn' : 'ok', r.flagged ? 'Flagged for review' : 'Scan score (0–100)');
+    if (r.review) verdict += ` ${badge(r.review, r.review === 'confirmed' ? 'bad' : 'ok')}`;
+    if (r.engine) {
+      rows.push(stat('Engine top 1', pct(r.engine.top1), top1Cls(r.engine.top1), 'Moves that were Stockfish’s first choice'));
+      rows.push(stat('Engine top 3', pct(r.engine.top3)));
+      rows.push(stat('ACPL', `${r.engine.acpl ?? '—'} <span class="muted">over ${r.engine.moves_scored} moves</span>`, acplCls(r.engine.acpl), 'Average centipawn loss: lower is closer to the engine'));
+    }
+    if (r.note) foot = `Note${r.reviewer ? ` by ${esc(r.reviewer)}` : ''}: ${esc(r.note)}`;
   } else if (r) {
-    lines.push(`Scan: ${esc({ pending: 'waiting', skipped: 'skipped', error: 'failed' }[r.status] || r.status)}${r.error ? ` (${esc(r.error)})` : ''}`);
+    const st = { pending: 'waiting', skipped: 'skipped', error: 'failed' }[r.status] || r.status;
+    verdict = badge(`scan ${st}`, r.status === 'error' ? 'bad' : '', r.error || '');
   } else if (s.status === 'ongoing') {
-    if (!p.engine) lines.push('<span class="muted">Engine scan once the game ends</span>');
+    if (!p.engine) foot = 'Engine scan once the game ends';
   } else if (!p.engine && !p.bot) {
-    lines.push('<span class="muted">No scan (aborted, Stockfish help allowed, or fair play off)</span>');
+    foot = 'No scan (aborted, Stockfish help allowed, or fair play off)';
   }
   if (!p.engine) {
-    lines.push(t ? `Think time: ${secs(t.mean)} avg over ${t.n} moves, spread ${t.cv == null ? '—' : t.cv.toFixed(2)}` : '<span class="muted">No think times yet</span>');
-    lines.push(`Left the tab: ${f.blurs}×${f.away_ms ? `, ${secs(f.away_ms)}` : ''}`);
+    rows.push(t
+      ? stat('Think time', `${secs(t.mean)} avg <span class="muted">over ${t.n} moves</span>`)
+      : stat('Think time', '<span class="muted">none yet</span>'));
+    if (t) rows.push(stat('Spread', t.cv == null ? '—' : t.cv.toFixed(2), spreadCls(t), 'Variation of think times: very even times (low spread) can point to an engine'));
+    rows.push(stat('Left the tab', `${f.blurs}×${f.away_ms ? ` <span class="muted">· ${secs(f.away_ms)} away</span>` : ''}`, tabCls(f), 'Times this side left the tab while on move, and for how long'));
   }
   const acts = [];
   if (s.status !== 'ongoing' && !p.engine) {
@@ -106,8 +130,13 @@ function sideHtml(s, side) {
     }
     if (r) acts.push(btn('scan', 'rotate-ccw', 'Scan again', side));
   }
-  return `<li><div class="fp-head"><img class="side-king" src="${esc(kingUrl(c))}" alt="">${head}<span class="fp-acts">${acts.join('')}</span></div>`
-    + `${lines.map((l) => `<div>${l}</div>`).join('')}</li>`;
+  return `<li class="fp-side ${side}"><div class="fp-head"><img class="side-king" src="${esc(kingUrl(c))}" alt="">`
+    + `<span class="fp-who"><span class="fp-color">${side === 'white' ? 'White' : 'Black'}</span>${name}${role}</span>`
+    + '</div>'
+    + (verdict || acts.length ? `<div class="fp-verdict">${verdict}<span class="fp-acts">${acts.join('')}</span></div>` : '')
+    + (rows.length ? `<dl class="fp-stats">${rows.join('')}</dl>` : '')
+    + (foot ? `<div class="fp-foot">${foot}</div>` : '')
+    + '</li>';
 }
 
 let kingUrl = () => '';

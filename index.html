@@ -91,16 +91,6 @@
         <ul class="net-players" id="net-players"></ul>
         <div class="net-offers" id="net-offers" hidden></div>
         <ul class="net-rules" id="net-rules" aria-label="Game settings"></ul>
-        <section class="fair-panel" id="fair-panel" hidden aria-label="Fair play (admins only)">
-          <div class="fair-top">
-            <span class="fair-title"><i data-icon="shield"></i>Fair play <span class="muted">admins only</span></span>
-            <label class="check"><input type="checkbox" id="fair-marks"> Move marks</label>
-            <button type="button" id="fair-void" class="fp-btn" title="Void the game: drop it from ratings and stats" aria-label="Void the game" hidden><i data-icon="ban"></i></button>
-          </div>
-          <ul class="fair-sides" id="fair-sides"></ul>
-          <p class="hint-text" id="fair-note"></p>
-          <p class="hint-text fair-legend"><span class="fp-key fp-r1"></span>engine's 1st choice <span class="fp-key fp-r23"></span>2nd/3rd <span class="fp-key fp-r0"></span>other (scanned moves only); time = think time</p>
-        </section>
         <div class="net-share" id="net-invite" hidden>
           <span class="net-label">Invite link: opens the game as <b id="net-invite-side"></b></span>
           <div class="copy-row"><input id="net-invite-url" readonly><button type="button" data-copy="#net-invite-url" title="Copy"><i data-icon="copy"></i></button></div>
@@ -135,6 +125,17 @@
         <button type="button" id="coords" title="Cycle coordinates (C)"><i data-icon="grid-3x3"></i><span class="lbl">Coordinates</span></button>
         <label class="engine-mode wide" title="Eval bar: winning chances (E) · Full analysis: best move + evaluation (A)"><span class="ttl"><i data-icon="microscope"></i>Stockfish</span><select id="engine-mode"></select></label>
       </div>
+
+      <section class="fair-panel" id="fair-panel" hidden aria-label="Fair play (admins only)">
+        <div class="fair-top">
+          <span class="fair-title"><i data-icon="shield"></i>Fair play <span class="fp-badge">admins only</span></span>
+          <label class="check" title="Think time and engine rank in the move list"><input type="checkbox" class="switch" role="switch" id="fair-marks"> Move marks</label>
+          <button type="button" id="fair-void" class="fp-btn" title="Void the game: drop it from ratings and stats" aria-label="Void the game" hidden><i data-icon="ban"></i></button>
+        </div>
+        <ul class="fair-sides" id="fair-sides"></ul>
+        <p class="hint-text" id="fair-note"></p>
+        <p class="hint-text fair-legend">Move marks: <span><span class="fp-key fp-r1"></span>engine's 1st choice</span> <span><span class="fp-key fp-r23"></span>2nd/3rd</span> <span><span class="fp-key fp-r0"></span>other</span> (scanned moves only); time = think time</p>
+      </section>
 
       <div class="nav">
         <button type="button" id="first" title="Start (Home)" aria-label="Go to start"><i data-icon="chevron-first"></i></button>
