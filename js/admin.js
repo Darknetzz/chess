@@ -547,6 +547,7 @@ function renderSettings(s) {
 
 /** Bot service settings: one row per env var, with its env value, the override and the value in use. */
 function renderBotSettings(v) {
+  let prevGroup = null;
   const rows = v.settings.map((d) => {
     const envText = d.kind === 'secret' ? (d.env_set ? 'set' : 'not set') : d.env_value ?? `unset (default ${d.default === '' ? 'none' : d.default})`;
     let now;
@@ -565,7 +566,10 @@ function renderBotSettings(v) {
       edit = `<input class="s-input" ${d.kind === 'int' ? `type="number" min="${d.min}" max="${d.max}"` : ''} value="${esc(val)}" placeholder="${esc(d.kind === 'int' ? `${d.min}–${d.max}` : 'comma-separated')}">`;
     }
     const reset = d.override !== null ? btn('s-env', 'undo-2', 'Use env: drop the override') : '';
-    return `<tr data-key="${d.key}" data-kind="${d.kind}"><td><code>${d.env}</code><br><span class="muted">${esc(d.label)}</span></td>
+    const head = d.group && d.group !== prevGroup ? `<tr class="s-group"><th colspan="4">${esc(d.group)}</th></tr>` : '';
+    prevGroup = d.group;
+    const label = d.group === 'Fair play' ? d.label.replace(/^Fair play: /, '') : d.label;
+    return `${head}<tr data-key="${d.key}" data-kind="${d.kind}"><td><code>${d.env}</code><br><span class="muted">${esc(label)}</span></td>
       <td class="muted">${esc(envText)}</td><td>${now}</td><td><div class="acts s-edit">${edit}${reset}</div></td></tr>`;
   });
   $('#bot-settings').html(`<thead><tr><th>Setting</th><th>Env</th><th>In use</th><th>Override</th></tr></thead><tbody>${rows.join('')}</tbody>`);

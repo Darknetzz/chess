@@ -71,6 +71,8 @@ div.dt-container div.dt-processing { background: var(--panel); border: 1px solid
 table.settings-table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
 table.settings-table td { overflow-wrap: anywhere; }
 table.settings-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+table.settings-table tr.s-group th { color: var(--text); font-size: 15px; padding: 20px 8px 6px; }
+table.settings-table tbody tr.s-group:first-child th { padding-top: 10px; }
 table.settings-table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 /* Same column widths in both tables (editable and read-only), so they line up. */
 table.settings-table th:nth-child(2) { width: 16%; }

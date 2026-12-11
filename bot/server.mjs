@@ -275,30 +275,30 @@ const qAudit = {
 /** Record an admin action (admin page → Log). */
 const audit = (admin, action, target = '', detail = '') => qAudit.add.run(Date.now(), admin, action, target, String(detail).slice(0, 500));
 const SETTINGS = [
-  { key: 'move_time_ms', env: 'BOT_MOVE_TIME_MS', kind: 'int', min: MIN_MOVE_MS, max: MAX_MOVE_MS, def: 30_000, label: 'Default time per move (ms) for API games created without one' },
-  { key: 'create_per_hour', env: 'BOT_CREATE_PER_HOUR', kind: 'int', min: 1, max: 100_000, def: 30, label: 'Games one IP may create per hour' },
-  { key: 'proxy_hops', env: 'BOT_PROXY_HOPS', kind: 'int', min: 0, max: 10, def: 1, label: 'Reverse proxies that append to X-Forwarded-For (wrong = shared rate limit)' },
-  { key: 'wait_ms', env: 'BOT_WAIT_MS', kind: 'int', min: 1_000, max: 120_000, def: 30_000, label: 'Long-poll timeout of /wait (ms); MCP waits at most 25000' },
-  { key: 'engine_max_procs', env: 'BOT_ENGINE_MAX_PROCS', kind: 'int', min: 1, max: 32, def: 2, label: 'Stockfish processes for headless games' },
-  { key: 'engine_max_depth', env: 'BOT_ENGINE_MAX_DEPTH', kind: 'int', min: 1, max: 60, def: 30, label: 'Search depth cap for headless games' },
-  { key: 'engine_max_ms', env: 'BOT_ENGINE_MAX_MS', kind: 'int', min: 50, max: 60_000, def: 2_000, label: 'Time per engine move (ms)' },
-  { key: 'analysis_max_procs', env: 'BOT_ANALYSIS_MAX_PROCS', kind: 'int', min: 0, max: 32, def: 1, label: 'Stockfish processes for MCP analyze_position (0 = tool off)' },
-  { key: 'analysis_max_depth', env: 'BOT_ANALYSIS_MAX_DEPTH', kind: 'int', min: 1, max: 60, def: 22, label: 'Search depth cap for analysis' },
-  { key: 'analysis_max_ms', env: 'BOT_ANALYSIS_MAX_MS', kind: 'int', min: 100, max: 60_000, def: 5_000, label: 'Time per analysis (ms)' },
-  { key: 'anticheat_enabled', env: 'ANTICHEAT_ENABLED', kind: 'bool', def: true, label: 'Fair play: scan finished human games and flag suspicious ones for review' },
-  { key: 'anticheat_engine', env: 'ANTICHEAT_ENGINE', kind: 'bool', def: true, label: 'Fair play: compare moves with Stockfish (match rate, centipawn loss)' },
-  { key: 'anticheat_move_times', env: 'ANTICHEAT_MOVE_TIMES', kind: 'bool', def: true, label: 'Fair play: count suspiciously even think times' },
-  { key: 'anticheat_focus', env: 'ANTICHEAT_FOCUS', kind: 'bool', def: true, label: 'Fair play: browsers report leaving the tab while on move' },
-  { key: 'anticheat_block_live_analysis', env: 'ANTICHEAT_BLOCK_LIVE_ANALYSIS', kind: 'bool', def: true, label: 'Fair play: MCP analyze_position refuses ongoing games with a human side' },
-  { key: 'anticheat_fair_view', env: 'ANTICHEAT_FAIR_VIEW', kind: 'bool', def: false, label: 'Fair play: new games let admins who play in them see fair-play data during play (default of the game rule)' },
-  { key: 'anticheat_max_procs', env: 'ANTICHEAT_MAX_PROCS', kind: 'int', min: 0, max: 8, def: 1, label: 'Stockfish processes for fair-play scans (0 = scans wait)' },
-  { key: 'anticheat_depth', env: 'ANTICHEAT_DEPTH', kind: 'int', min: 6, max: 30, def: 14, label: 'Search depth of fair-play scans' },
-  { key: 'anticheat_min_moves', env: 'ANTICHEAT_MIN_MOVES', kind: 'int', min: 5, max: 100, def: 10, label: 'Fair play: own moves (after the opening) a side needs to be scored' },
-  { key: 'anticheat_skip_opening', env: 'ANTICHEAT_SKIP_OPENING', kind: 'int', min: 0, max: 60, def: 16, label: 'Fair play: opening plies left out of the scan' },
-  { key: 'anticheat_flag_score', env: 'ANTICHEAT_FLAG_SCORE', kind: 'int', min: 1, max: 100, def: 75, label: 'Fair play: score (0-100) from which a side is flagged for review' },
-  { key: 'mcp_allowed_origins', env: 'MCP_ALLOWED_ORIGINS', kind: 'list', def: '', label: 'Browser origins allowed to call /mcp (comma-separated)' },
-  { key: 'mcp_token', env: 'MCP_TOKEN', kind: 'secret', min: 16, def: '', label: 'Bearer token for /mcp (off = /mcp is 404)' },
-  { key: 'mcp_library_key', env: 'MCP_LIBRARY_KEY', kind: 'secret', pattern: /^ck_[A-Za-z0-9_-]{43}$/, def: '', label: 'Default web-app API key for the MCP library tools (ck_…)' },
+  { key: 'move_time_ms', group: 'API games', env: 'BOT_MOVE_TIME_MS', kind: 'int', min: MIN_MOVE_MS, max: MAX_MOVE_MS, def: 30_000, label: 'Default time per move (ms) for API games created without one' },
+  { key: 'create_per_hour', group: 'API games', env: 'BOT_CREATE_PER_HOUR', kind: 'int', min: 1, max: 100_000, def: 30, label: 'Games one IP may create per hour' },
+  { key: 'proxy_hops', group: 'API games', env: 'BOT_PROXY_HOPS', kind: 'int', min: 0, max: 10, def: 1, label: 'Reverse proxies that append to X-Forwarded-For (wrong = shared rate limit)' },
+  { key: 'wait_ms', group: 'API games', env: 'BOT_WAIT_MS', kind: 'int', min: 1_000, max: 120_000, def: 30_000, label: 'Long-poll timeout of /wait (ms); MCP waits at most 25000' },
+  { key: 'engine_max_procs', group: 'Engine games', env: 'BOT_ENGINE_MAX_PROCS', kind: 'int', min: 1, max: 32, def: 2, label: 'Stockfish processes for headless games' },
+  { key: 'engine_max_depth', group: 'Engine games', env: 'BOT_ENGINE_MAX_DEPTH', kind: 'int', min: 1, max: 60, def: 30, label: 'Search depth cap for headless games' },
+  { key: 'engine_max_ms', group: 'Engine games', env: 'BOT_ENGINE_MAX_MS', kind: 'int', min: 50, max: 60_000, def: 2_000, label: 'Time per engine move (ms)' },
+  { key: 'analysis_max_procs', group: 'Analysis', env: 'BOT_ANALYSIS_MAX_PROCS', kind: 'int', min: 0, max: 32, def: 1, label: 'Stockfish processes for MCP analyze_position (0 = tool off)' },
+  { key: 'analysis_max_depth', group: 'Analysis', env: 'BOT_ANALYSIS_MAX_DEPTH', kind: 'int', min: 1, max: 60, def: 22, label: 'Search depth cap for analysis' },
+  { key: 'analysis_max_ms', group: 'Analysis', env: 'BOT_ANALYSIS_MAX_MS', kind: 'int', min: 100, max: 60_000, def: 5_000, label: 'Time per analysis (ms)' },
+  { key: 'anticheat_enabled', group: 'Fair play', env: 'ANTICHEAT_ENABLED', kind: 'bool', def: true, label: 'Fair play: scan finished human games and flag suspicious ones for review' },
+  { key: 'anticheat_engine', group: 'Fair play', env: 'ANTICHEAT_ENGINE', kind: 'bool', def: true, label: 'Fair play: compare moves with Stockfish (match rate, centipawn loss)' },
+  { key: 'anticheat_move_times', group: 'Fair play', env: 'ANTICHEAT_MOVE_TIMES', kind: 'bool', def: true, label: 'Fair play: count suspiciously even think times' },
+  { key: 'anticheat_focus', group: 'Fair play', env: 'ANTICHEAT_FOCUS', kind: 'bool', def: true, label: 'Fair play: browsers report leaving the tab while on move' },
+  { key: 'anticheat_block_live_analysis', group: 'Fair play', env: 'ANTICHEAT_BLOCK_LIVE_ANALYSIS', kind: 'bool', def: true, label: 'Fair play: MCP analyze_position refuses ongoing games with a human side' },
+  { key: 'anticheat_fair_view', group: 'Fair play', env: 'ANTICHEAT_FAIR_VIEW', kind: 'bool', def: false, label: 'Fair play: new games let admins who play in them see fair-play data during play (default of the game rule)' },
+  { key: 'anticheat_max_procs', group: 'Fair play', env: 'ANTICHEAT_MAX_PROCS', kind: 'int', min: 0, max: 8, def: 1, label: 'Stockfish processes for fair-play scans (0 = scans wait)' },
+  { key: 'anticheat_depth', group: 'Fair play', env: 'ANTICHEAT_DEPTH', kind: 'int', min: 6, max: 30, def: 14, label: 'Search depth of fair-play scans' },
+  { key: 'anticheat_min_moves', group: 'Fair play', env: 'ANTICHEAT_MIN_MOVES', kind: 'int', min: 5, max: 100, def: 10, label: 'Fair play: own moves (after the opening) a side needs to be scored' },
+  { key: 'anticheat_skip_opening', group: 'Fair play', env: 'ANTICHEAT_SKIP_OPENING', kind: 'int', min: 0, max: 60, def: 16, label: 'Fair play: opening plies left out of the scan' },
+  { key: 'anticheat_flag_score', group: 'Fair play', env: 'ANTICHEAT_FLAG_SCORE', kind: 'int', min: 1, max: 100, def: 75, label: 'Fair play: score (0-100) from which a side is flagged for review' },
+  { key: 'mcp_allowed_origins', group: 'MCP', env: 'MCP_ALLOWED_ORIGINS', kind: 'list', def: '', label: 'Browser origins allowed to call /mcp (comma-separated)' },
+  { key: 'mcp_token', group: 'MCP', env: 'MCP_TOKEN', kind: 'secret', min: 16, def: '', label: 'Bearer token for /mcp (off = /mcp is 404)' },
+  { key: 'mcp_library_key', group: 'MCP', env: 'MCP_LIBRARY_KEY', kind: 'secret', pattern: /^ck_[A-Za-z0-9_-]{43}$/, def: '', label: 'Default web-app API key for the MCP library tools (ck_…)' },
 ];
 const SETTING = Object.fromEntries(SETTINGS.map((d) => [d.key, d]));
 const qs = {
@@ -355,7 +355,7 @@ function settingsView() {
     settings: SETTINGS.map((d) => {
       const env = envSetting(d);
       const o = overrides.has(d.key) ? overrides.get(d.key) : null;
-      const base = { key: d.key, env: d.env, kind: d.kind, label: d.label, min: d.min ?? null, max: d.max ?? null, default: d.kind === 'secret' ? null : d.def };
+      const base = { key: d.key, group: d.group, env: d.env, kind: d.kind, label: d.label, min: d.min ?? null, max: d.max ?? null, default: d.kind === 'secret' ? null : d.def };
       if (d.kind === 'secret') return { ...base, env_set: !!env, override: o === null ? null : o ? 'set' : 'off', active: !!cfg[d.key] };
       return { ...base, env_value: env ?? null, override: o, value: cfg[d.key] };
     }),
