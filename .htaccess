@@ -16,12 +16,14 @@ Options -Indexes
     # Every cross-origin resource must then opt in (CORS + crossorigin attribute, or CORP).
     Header always set Cross-Origin-Opener-Policy "same-origin"
     Header always set Cross-Origin-Embedder-Policy "require-corp"
-    <FilesMatch "\.(wasm|svg|css|js)$">
+    <FilesMatch "\.(wasm|svg)$">
         Header set Cache-Control "public, max-age=86400"
     </FilesMatch>
-    <Files "index.html">
+    # Pages, code and styles change with every deploy and the modules import each other: always revalidate
+    # (ETag, a 304 when unchanged), so a browser never runs yesterday's admin.js or mixes old and new modules.
+    <FilesMatch "^(index|admin)\.html$|\.(css|js|mjs)$">
         Header set Cache-Control "no-cache"
-    </Files>
+    </FilesMatch>
 </IfModule>
 
 # Don't serve deployment files if the whole repo is copied into the docroot.
