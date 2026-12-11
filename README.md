@@ -46,7 +46,7 @@ Runs both containers (`chess` web app + `bot` service) from the published images
 - `CHESS_REGISTRATION_OPEN` – `false` to disable new sign-ups
 - `CHESS_BOT_MOVE_TIME_MS` – default per-move time limit for bot API games (default 30000)
 - `CHESS_BOT_CREATE_PER_HOUR` – games one IP may create per hour (default 30)
-- `CHESS_BOT_PROXY_HOPS` – how many reverse proxies append to `X-Forwarded-For` in front of the bot service. Default 1 (the bundled Apache). Set it to 2 if another proxy sits in front of this stack, otherwise every client shares one rate limit.
+- `CHESS_BOT_PROXY_HOPS` – how many reverse proxies append to `X-Forwarded-For` in front of the bot service. Default 1 (the bundled nginx). Set it to 2 if another proxy sits in front of this stack, otherwise every client shares one rate limit.
 - `CHESS_BOT_ENGINE_MAX_PROCS` / `CHESS_BOT_ENGINE_MAX_DEPTH` / `CHESS_BOT_ENGINE_MAX_MS` – caps for server-side Stockfish in headless games: parallel engine processes (default 2, each single-threaded with a 16 MB hash), search depth (30) and time per move (2000 ms; the real limit at high levels)
 - `CHESS_BOT_ANALYSIS_MAX_PROCS` / `CHESS_BOT_ANALYSIS_MAX_DEPTH` / `CHESS_BOT_ANALYSIS_MAX_MS` – caps for the MCP `analyze_position` tool, which has its own Stockfish pool so analysis never delays games: parallel processes (default 1, each single-threaded with a 64 MB hash; 0 turns the tool off), search depth (22) and time per analysis (5000 ms)
 - `CHESS_ANTICHEAT_*` – fair play (see *Fair play*): `ENABLED`, `ENGINE`, `MOVE_TIMES`, `FOCUS`, `BLOCK_LIVE_ANALYSIS` (true/false), `FAIR_VIEW` (false: default of the `fair_view` game rule), `MAX_PROCS` (1), `DEPTH` (14), `MIN_MOVES` (10), `SKIP_OPENING` (16 plies), `FLAG_SCORE` (75)
@@ -58,7 +58,7 @@ Runs both containers (`chess` web app + `bot` service) from the published images
 
 `version.json` (build number = commit count, plus date) is shown at the bottom of the side panel. It's a tracked file written by the `pre-commit` hook in `.githooks/`, so it works for git-synced deploys with no `.git` (e.g. Arcane). Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
-The SQLite DB lives in the `chess-data` volume (`/data/chess.sqlite`). Bot API games live in the `bot-data` volume (`/data/bot.sqlite`). Apache proxies `/api/games`, `/api/games/*` and `/mcp` to the `bot` container. Behind another reverse proxy (e.g. NPMplus) just forward the whole site; `https://<host>/mcp` then works, and set `CHESS_BOT_PROXY_HOPS=2`.
+The SQLite DB lives in the `chess-data` volume (`/data/chess.sqlite`). Bot API games live in the `bot-data` volume (`/data/bot.sqlite`). The image runs nginx and php-fpm (`docker/`); nginx proxies `/api/games`, `/api/games/*` and `/mcp` to the `bot` container. Behind another reverse proxy (e.g. NPMplus) just forward the whole site; `https://<host>/mcp` then works, and set `CHESS_BOT_PROXY_HOPS=2`.
 
 ### Images
 Multi-arch (amd64/arm64), built by GitLab CI, on Docker Hub (`darknetz/chess`, `darknetz/chess-bot`) and GHCR (`ghcr.io/darknetzz/chess`, `ghcr.io/darknetzz/chess-bot`). Tags: `latest` and `X.Y.Z`/`X.Y`/`X` for releases, `edge` and `build-N` for every push to `dev`. Watchtower can keep them updated. To run local changes, build them under the names compose uses, then `docker compose up -d`:
@@ -72,7 +72,7 @@ Copy `index.html`, `.htaccess`, `api/`, `css/`, `js/`, `img/`, `vendor/` into th
 - Needs **PHP 8.6** with `pdo_sqlite` for `api/*.php`. Set `DATA_DIR` to a writable directory **outside** the docroot (default: `data/` next to `api/`, protected by `.htaccess`).
 - **Apache 2.4**: `.htaccess` sets the WASM MIME type, compression, caching and blocks `data/` (needs `AllowOverride FileInfo Indexes AuthConfig Limit`; `mod_headers`/`mod_deflate` optional).
 - **Multi-threaded analysis** needs the page served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (set by `.htaccess` with `mod_headers`, and in `nginx.conf`). Without them analysis runs on one thread. A reverse proxy in front must pass these through. Any cross-origin resource you add must then send CORS or `Cross-Origin-Resource-Policy`.
-- **nginx**: see `nginx.conf` (php-fpm `fastcgi_pass`, `/data` denied, `/api/games` proxied to the bot service). Stock `mime.types` already maps `.wasm`.
+- **nginx**: see `nginx.conf` (php-fpm `fastcgi_pass`, `/data` denied, `/api/games` proxied to the bot service); `docker/nginx.conf` is the one the Docker image uses. Stock `mime.types` already maps `.wasm`.
 - **Bot API** (optional): run `node bot/server.mjs` with Node ≥ 26 and `vendor/` next to `bot/`. Env: `PORT` (3000), `DATA_DIR`, `BOT_MOVE_TIME_MS`, `BOT_CREATE_PER_HOUR`, `BOT_PROXY_HOPS`, `BOT_WAIT_MS` (long-poll, 30000), `MCP_TOKEN`, `MCP_ALLOWED_ORIGINS`, `MCP_LIBRARY_KEY`, `ADMIN_USERS`, `LIBRARY_API_URL` (the web app's site root as the bot reaches it, e.g. `http://127.0.0.1`). Proxy `^/api/games(/|$)` and `/mcp` to it with a read timeout above 30 s. On Apache use `bot/apache.conf`, which needs `mod_proxy_http`.
 - Without PHP the app still works as before in guest mode: games and settings stay in `localStorage`, login is hidden.
 
