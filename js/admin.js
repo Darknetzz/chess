@@ -109,9 +109,11 @@ loaders.overview = async () => {
 // ---------- games ----------
 function sideHtml(s) {
   const name = s.engine ? (s.engine.browser ? (s.name || 'Stockfish (browser)') : `Stockfish ${s.engine.level}`) : s.name || s.user || 'Guest';
-  const acct = s.user ? userLink(s.user, `@${s.user}`, 'acct') : '';
+  const label = s.user
+    ? `<a href="${ROOT}?player=${encodeURIComponent(s.user)}" data-user="${esc(s.user)}" title="@${esc(s.user)}">${esc(name)}</a>`
+    : esc(name);
   const d = s.delta == null ? '' : `<span class="delta ${s.delta >= 0 ? 'up' : 'down'}">${s.delta >= 0 ? '+' : ''}${s.delta.toFixed(1)}</span>`;
-  return `<span class="side">${esc(name)} ${name !== s.user ? acct : ''}${d}</span>`;
+  return `<span class="side">${label} ${d}</span>`;
 }
 
 function flagsHtml(r) {

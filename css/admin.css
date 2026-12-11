@@ -36,7 +36,6 @@ table.kv td { padding: 3px 16px 3px 0; vertical-align: top; }
 .muted { color: var(--muted); font-size: 12px; }
 .mono { font-family: ui-monospace, monospace; }
 .error { color: #b33a3a; }
-.acct { font-size: 12px; color: var(--muted); }
 .side { white-space: nowrap; }
 .delta { margin-left: 6px; font-size: 12px; font-weight: 600; }
 .delta.up { color: #2e7d32; }
