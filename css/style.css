@@ -298,6 +298,14 @@ select, textarea, input:not([type]), input[type="password"], input[type="number"
   background: var(--bg);
 }
 input[type="range"] { accent-color: var(--accent); }
+/* Checkbox shown as an on/off switch */
+input.switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 999px; background: var(--btn); cursor: pointer; transition: background .15s, border-color .15s; }
+input.switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+input.switch:checked { background: var(--accent); border-color: var(--accent); }
+input.switch:checked::before { transform: translateX(14px); background: #fff; }
+input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input.switch:disabled { opacity: .5; cursor: default; }
+label:has(> input.switch) { cursor: pointer; }
 
 .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .buttons .wide { grid-column: 1 / -1; }

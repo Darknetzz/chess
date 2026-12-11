@@ -255,7 +255,7 @@
         <label class="ng-stockfish"><span class="ttl"><i data-icon="gauge"></i>Stockfish level <output id="ng-level-out">5</output></span>
           <input id="ng-level" type="range" min="0" max="20" step="1" value="5">
         </label>
-        <label class="ng-stockfish check"><input type="checkbox" id="ng-undo"> Free undo/redo (local game: no clock, take back and replay moves with <kbd>←</kbd>/<kbd>→</kbd>)</label>
+        <label class="ng-stockfish check"><input type="checkbox" class="switch" role="switch" id="ng-undo"> Free undo/redo (local game: no clock, take back and replay moves with <kbd>←</kbd>/<kbd>→</kbd>)</label>
         <label class="ng-online"><span class="ttl"><i data-icon="timer"></i>Time control</span>
           <select id="ng-tc">
             <optgroup label="Chess clock (minutes + seconds per move)">
@@ -280,8 +280,8 @@
           <label>Increment (s) <input id="ng-clock-inc" type="number" min="0" max="180" step="1" required></label>
         </div>
         <p class="ng-online ng-clock-note muted">Clocks start once both sides have made their first move; a side that doesn't make its first move in time aborts the game.</p>
-        <label class="ng-online check"><input type="checkbox" id="ng-premoves"> Allow premoves (queue moves during the opponent's turn)</label>
-        <label class="ng-online check" title="Admins who don't play can always see it; this is about a player who is an admin"><input type="checkbox" id="ng-fair-view"> Let a player who is a site admin see fair-play data (think times, leaving the tab) during the game</label>
+        <label class="ng-online check"><input type="checkbox" class="switch" role="switch" id="ng-premoves"> Allow premoves (queue moves during the opponent's turn)</label>
+        <label class="ng-online check" title="Admins who don't play can always see it; this is about a player who is an admin"><input type="checkbox" class="switch" role="switch" id="ng-fair-view"> Let a player who is a site admin see fair-play data (think times, leaving the tab) during the game</label>
         <label class="engine-mode"><span class="ttl" id="ng-engine-ttl">Stockfish help</span><select id="ng-engine"></select></label>
         <p class="muted">Eval bar: winning chances. Full analysis: best move + evaluation. Either marks the game as assisted.</p>
         <label class="ng-online"><span class="ttl"><i data-icon="trophy"></i>Game type</span>
