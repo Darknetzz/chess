@@ -197,3 +197,60 @@ test('MCP: fair-play tools only for admins; live analysis is refused', async () 
   const open = await tool('analyze_position', { game_id: g.game_id, depth: 4, time_ms: 200 }, KEYS.boss);
   assert.equal(open.isError, false, open.content[0].text);
 });
+
+test('live scan of an ongoing game: admin only, incremental, not stored, gone once the game ends', { timeout: 120_000 }, async () => {
+  await setting('anticheat_max_procs', 1);
+  const g = await game(RUY.slice(0, 12));
+  const id = g.game_id;
+  assert.equal((await rest(`/admin/anticheat/${id}/live`, { method: 'POST', body: {}, user: 'alice' })).status, 403);
+  const until = async () => {
+    for (let i = 0; i < 200; i++) {
+      const d = (await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data;
+      if (d.live.scan?.status !== 'running') return d;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error('live scan did not finish');
+  };
+  const start = await rest(`/admin/anticheat/${id}/live`, { method: 'POST', body: {}, user: 'boss' });
+  assert.equal(start.status, 202, JSON.stringify(start.data));
+  const one = await until();
+  assert.equal(one.live.scan.status, 'done', JSON.stringify(one.live.scan));
+  assert.equal(one.live.scan.ply, 12);
+  assert.equal(one.live.scan.behind, 0);
+  assert.deepEqual(one.live.scan.sides.map((r) => r.side), ['white', 'black']);
+  for (const r of one.live.scan.sides) {
+    assert.equal(r.live, true);
+    assert.equal(r.flagged, false);
+    assert.equal(r.moves.length, r.engine.moves_scored);
+  }
+  assert.equal(one.sides.length, 0);
+  assert.equal(row('SELECT COUNT(*) AS n FROM anticheat WHERE game_id = ?', id).n, 0);
+
+  for (const [i, move] of RUY.slice(12, 16).entries()) {
+    await rest(`/${id}/move`, { method: 'POST', body: { token: i % 2 ? g.black_token : g.white_token, move } });
+  }
+  assert.equal((await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data.live.scan.behind, 4);
+  await rest(`/admin/anticheat/${id}/live`, { method: 'POST', body: {}, user: 'boss' });
+  const two = await until();
+  assert.equal(two.live.scan.ply, 16);
+  assert.equal(two.live.scan.behind, 0);
+  for (const r of one.live.scan.sides) {
+    const again = two.live.scan.sides.find((x) => x.side === r.side).moves.filter((m) => m.ply <= 12);
+    assert.deepEqual(again, r.moves); // earlier plies kept, not scanned again
+  }
+
+  const mcpDenied = await tool('anticheat_live_scan', { game_id: id }, KEYS.alice);
+  assert.equal(mcpDenied.structuredContent.error, 'not_admin');
+  const viaMcp = await tool('anticheat_live_scan', { game_id: id }, KEYS.boss);
+  assert.equal(viaMcp.isError, false, viaMcp.content[0].text);
+  assert.match(viaMcp.content[0].text, /Live scan \(provisional, not stored\) to ply 16/);
+  assert.match((await tool('anticheat_game', { game_id: id }, KEYS.boss)).content[0].text, /Live scan/);
+
+  await rest(`/${id}/resign`, { method: 'POST', body: { token: g.black_token } });
+  const over = (await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data;
+  assert.equal(over.live.scan, null);
+  assert.equal(over.sides.length, 2); // the normal scan is queued as before
+  const late = await rest(`/admin/anticheat/${id}/live`, { method: 'POST', body: {}, user: 'boss' });
+  assert.equal(late.status, 409);
+  assert.equal(late.data.error, 'not_ongoing');
+});

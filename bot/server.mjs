@@ -575,6 +575,7 @@ function finish(g, status, result, reason) {
   Object.assign(g.row, { status, result, reason, deadline_at: null, draw_offer: null, takeback_offer: null, casual_offer: null });
   clearTimeout(g.timer);
   live.delete(g.row.id);
+  liveScans.delete(g.row.id);
   ratingsCache = null; // the ladders change with it
   queueScan(g.row);
 }
@@ -1763,22 +1764,21 @@ function scanPump() {
   }
 }
 
-/** Scan one side of a finished game and store its numbers. */
-async function scanSide(a) {
-  const r = q.get.get(a.game_id);
-  const end = (status, error = null) => qac.done.run(status, error, null, null, null, null, null, null, null, null, null, null, null, 0, null, Date.now(), a.game_id, a.side);
-  if (!r) return end('error', 'game deleted');
+/** Moves of a game and the own plies (0-based index into moves) of one side from the end of the opening on. */
+function ownPlies(r, side) {
   const moves = r.moves ? r.moves.split(' ') : [];
   const startPly = r.start_ply || 0;
   const from = startPly + cfg.anticheat_skip_opening;
-  // Own plies (0-based index into moves) from `from` on: who moves at ply i depends on the start position's side to move.
+  // Who moves at ply i depends on the start position's side to move.
   const first = (r.start_fen || DEFAULT_POSITION).split(' ')[1] === 'b' ? 'b' : 'w';
-  const mine = (i) => ((i % 2 === 0) === (first === a.side));
-  const own = moves.map((_, i) => i).filter((i) => i >= from && mine(i));
-  if (own.length < cfg.anticheat_min_moves) return end('skipped', `${own.length} own moves after the opening (needs ${cfg.anticheat_min_moves})`);
-  const eng = cfg.anticheat_engine
-    ? await scanMoves(scanners, { startFen: r.start_fen || DEFAULT_POSITION, moves, side: a.side, from, depth: cfg.anticheat_depth, ms: SCAN_MS })
-    : { scored: 0, top1: null, top3: null, acpl: null, detail: [] };
+  const mine = (i) => ((i % 2 === 0) === (first === side));
+  return { moves, startPly, from, own: moves.map((_, i) => i).filter((i) => i >= from && mine(i)) };
+}
+
+const round = (x, n = 3) => (x == null ? null : Math.round(x * 10 ** n) / 10 ** n);
+
+/** Think time, tab leaving and score of one side, given its own plies and engine numbers (scanMoves). */
+function sideNumbers(r, side, { startPly, own }, eng) {
   // move_times[k] = time of ply startPly + k; the first move of each side (waiting for the opponent to join) is not counted.
   const mt = r.move_times ? r.move_times.split(' ').map(Number) : [];
   const times = own.filter((i) => i - startPly >= 2 && i - startPly < mt.length).map((i) => mt[i - startPly]);
@@ -1786,18 +1786,112 @@ async function scanSide(a) {
   const useTimes = cfg.anticheat_move_times && t.n >= cfg.anticheat_min_moves;
   let focus = {};
   try {
-    focus = JSON.parse(r.focus || '{}')[a.side] || {};
+    focus = JSON.parse(r.focus || '{}')[side] || {};
   } catch { /* old or broken value: no focus data */ }
   const blurs = focus.blurs ?? null;
   const away = focus.away_ms ?? null;
   const ownMs = own.filter((i) => i - startPly < mt.length).reduce((s, i) => s + mt[i - startPly], 0);
   const awayShare = cfg.anticheat_focus && away != null && ownMs > 0 ? Math.min(1, away / ownMs) : null;
-  if (cfg.anticheat_engine && eng.scored < cfg.anticheat_min_moves) return end('skipped', `${eng.scored} moves in balanced positions (needs ${cfg.anticheat_min_moves})`);
   const score = scoreSide({ top1: eng.top1, acpl: eng.acpl, cv: useTimes ? t.cv : null, awayShare });
-  const round = (x, n = 3) => (x == null ? null : Math.round(x * 10 ** n) / 10 ** n);
+  return { t, blurs, away, awayShare, score };
+}
+
+/** Scan one side of a finished game and store its numbers. */
+async function scanSide(a) {
+  const r = q.get.get(a.game_id);
+  const end = (status, error = null) => qac.done.run(status, error, null, null, null, null, null, null, null, null, null, null, null, 0, null, Date.now(), a.game_id, a.side);
+  if (!r) return end('error', 'game deleted');
+  const plies = ownPlies(r, a.side);
+  const { moves, from, own } = plies;
+  if (own.length < cfg.anticheat_min_moves) return end('skipped', `${own.length} own moves after the opening (needs ${cfg.anticheat_min_moves})`);
+  const eng = cfg.anticheat_engine
+    ? await scanMoves(scanners, { startFen: r.start_fen || DEFAULT_POSITION, moves, side: a.side, from, depth: cfg.anticheat_depth, ms: SCAN_MS })
+    : { scored: 0, top1: null, top3: null, acpl: null, detail: [] };
+  if (cfg.anticheat_engine && eng.scored < cfg.anticheat_min_moves) return end('skipped', `${eng.scored} moves in balanced positions (needs ${cfg.anticheat_min_moves})`);
+  const { t, blurs, away, awayShare, score } = sideNumbers(r, a.side, plies, eng);
   qac.done.run('done', null, eng.scored, round(eng.top1), round(eng.top3), round(eng.acpl, 1), t.n, round(t.mean, 0), round(t.cv), blurs, away, round(awayShare),
     score, score >= cfg.anticheat_flag_score ? 1 : 0, JSON.stringify(eng.detail), Date.now(), a.game_id, a.side);
   if (score >= cfg.anticheat_flag_score) console.log(`fair play: flagged ${a.game_id} ${SIDE[a.side]} (${a.user || a.name || 'guest'}), score ${score}`);
+}
+
+// Live scans: an admin can engine-scan an ongoing game so far. Results stay in memory (never in "anticheat"), so they
+// flag no one, count in no totals and don't touch the scan that runs when the game ends. Each scan only adds the plies
+// played since the last one; moves changed by a takeback are scanned again.
+const liveScans = new Map(); // game_id -> { status, error, moves (scanned), by, started_at, updated_at, sides: { w|b: { detail, view } } }
+
+const commonPrefix = (a, b) => {
+  let k = 0;
+  while (k < a.length && k < b.length && a[k] === b[k]) k++;
+  return k;
+};
+
+/** Engine totals from detail rows [ply, rank, loss]. */
+function engTotals(detail) {
+  const n = detail.length;
+  const sum = (f) => detail.reduce((s, d) => s + f(d), 0);
+  return { scored: n, top1: n ? sum((d) => d[1] === 1) / n : null, top3: n ? sum((d) => d[1] > 0) / n : null, acpl: n ? sum((d) => d[2]) / n : null, detail };
+}
+
+/** Start (or return the running) live scan of an ongoing game. admin: label for the audit log; user: the asking account (fair_view gate). */
+function acLiveScan(admin, user, id) {
+  const row = (ID_RE.test(id || '') && (live.get(id)?.row ?? q.get.get(id))) || null;
+  if (!row) throw err(404, 'not_found', `No game with id "${id}"`);
+  if (row.status !== 'ongoing' || !live.has(id)) throw err(409, 'not_ongoing', 'The game is over: use the normal fair-play scan (anticheat_scan)');
+  fairGate(row, user);
+  const sides = humanSides(row);
+  if (!sides.length) throw err(409, 'no_human_side', 'No side of this game is played by a person');
+  if (!cfg.anticheat_engine) throw err(409, 'engine_off', 'The engine comparison is off in the fair-play settings (anticheat_engine)');
+  if (cfg.anticheat_max_procs < 1) throw err(409, 'no_scanners', 'No scanner processes: set anticheat_max_procs to 1 or more');
+  const prev = liveScans.get(id);
+  if (prev?.status === 'running') return acGame(id, user);
+  const s = { status: 'running', error: null, moves: prev?.moves ?? [], by: admin, started_at: Date.now(), updated_at: Date.now(), sides: prev?.sides ?? {} };
+  liveScans.set(id, s);
+  audit(admin, 'fairplay.live_scan', id);
+  runLiveScan(id, row, sides, s).catch((e) => {
+    console.error(`live fair-play scan of ${id} failed:`, e.message);
+    Object.assign(s, { status: 'error', error: String(e.message).slice(0, 200), updated_at: Date.now() });
+  });
+  return acGame(id, user);
+}
+
+async function runLiveScan(id, row, sides, s) {
+  const r = { ...row }; // this position: later moves wait for the next scan
+  const keep = commonPrefix(s.moves, r.moves ? r.moves.split(' ') : []); // plies 1..keep are still valid
+  for (const c of sides) {
+    const plies = ownPlies(r, c);
+    const old = (s.sides[c]?.detail ?? []).filter((d) => d[0] <= keep);
+    const add = await scanMoves(scanners, {
+      startFen: r.start_fen || DEFAULT_POSITION, moves: plies.moves, side: c, from: Math.max(plies.from, keep), depth: cfg.anticheat_depth, ms: SCAN_MS,
+    });
+    const eng = engTotals([...old, ...add.detail]);
+    const { t, blurs, away, awayShare, score } = sideNumbers(r, c, plies, eng);
+    const enough = eng.scored >= cfg.anticheat_min_moves;
+    s.sides[c] = {
+      detail: eng.detail,
+      view: {
+        side: SIDE[c], user: r[`${SIDE[c]}_user`] || null, name: r[`${SIDE[c]}_name`] || null, live: true,
+        status: enough ? 'done' : 'skipped', error: enough ? null : `${eng.scored} moves in balanced positions so far (needs ${cfg.anticheat_min_moves} to score)`,
+        score: enough ? score : null, flagged: false,
+        engine: { moves_scored: eng.scored, top1: round(eng.top1), top3: round(eng.top3), acpl: round(eng.acpl, 1) },
+        times: t.n ? { moves: t.n, mean_ms: round(t.mean, 0), cv: round(t.cv) } : null,
+        focus: blurs == null && away == null ? null : { blurs, away_ms: away, away_share: round(awayShare) },
+        moves: eng.detail.map(([ply, rank, loss]) => ({ ply, rank, loss })),
+      },
+    };
+  }
+  for (const c of Object.keys(s.sides)) if (!sides.includes(c)) delete s.sides[c];
+  Object.assign(s, { status: 'done', moves: r.moves ? r.moves.split(' ') : [], updated_at: Date.now() });
+}
+
+/** The live scan of an ongoing game for acGame, or null. */
+function liveScanView(id, row) {
+  const s = liveScans.get(id);
+  if (!s || row.status !== 'ongoing') return null;
+  const now = row.moves ? row.moves.split(' ') : [];
+  return {
+    status: s.status, error: s.error, ply: s.moves.length, behind: now.length - commonPrefix(s.moves, now), by: s.by, started_at: s.started_at, updated_at: s.updated_at,
+    sides: ['w', 'b'].filter((c) => s.sides[c]).map((c) => s.sides[c].view),
+  };
 }
 
 /** POST /api/games/<id>/focus {token, blurs, away_ms}: the browser reports time spent away from the tab while it was on move. */
@@ -1885,12 +1979,16 @@ function acStats() {
  * think time per played ply and how often / how long each side left the tab.
  * admin: the asking account. An admin who plays in an ongoing game sees nothing unless the game's fair_view rule is on.
  */
-function acGame(id, admin = null) {
-  const row = (ID_RE.test(id || '') && (live.get(id)?.row ?? q.get.get(id))) || null;
-  if (!row) throw err(404, 'not_found', `No game with id "${id}"`);
+function fairGate(row, admin) {
   if (admin && row.status === 'ongoing' && row.fair_view !== 1 && [row.white_user, row.black_user].some((u) => same(u, admin))) {
     throw err(403, 'fair_view_off', 'You play in this game and its rules don’t let players who are admins see fair-play data before it ends');
   }
+}
+
+function acGame(id, admin = null) {
+  const row = (ID_RE.test(id || '') && (live.get(id)?.row ?? q.get.get(id))) || null;
+  if (!row) throw err(404, 'not_found', `No game with id "${id}"`);
+  fairGate(row, admin);
   let focus = {};
   try {
     focus = JSON.parse(row.focus || '{}');
@@ -1901,7 +1999,10 @@ function acGame(id, admin = null) {
     status: row.status,
     sides: qac.get.all(id).map((a) => acView(a, true)),
     // times[k] = ms ply start_ply + k + 1 took (a side's first move includes waiting for the opponent to join).
-    live: { start_ply: row.start_ply || 0, times: row.move_times ? row.move_times.split(' ').map(Number) : [], focus: { white: away('w'), black: away('b') } },
+    live: {
+      start_ply: row.start_ply || 0, times: row.move_times ? row.move_times.split(' ').map(Number) : [], focus: { white: away('w'), black: away('b') },
+      scan: liveScanView(id, row),
+    },
   };
 }
 
@@ -1933,7 +2034,7 @@ function acReview(admin, id, sideName, review, note) {
 function acRescan(admin, id) {
   const r = ID_RE.test(id || '') ? q.get.get(id) : null;
   if (!r) throw err(404, 'not_found', `No game with id "${id}"`);
-  if (r.status === 'ongoing') throw err(409, 'ongoing', 'The game is still on: it is scanned when it ends');
+  if (r.status === 'ongoing') throw err(409, 'ongoing', 'The game is still on: it is scanned when it ends (a live scan of it so far: anticheat_live_scan)');
   if (!queueScan(r, true)) throw err(409, 'no_human_side', 'No side of this game is played by a person');
   audit(admin, 'fairplay.scan', id);
   return acGame(id);
@@ -2052,6 +2153,7 @@ function mcpBackend(req, signal) {
       player: async (user) => (await mcpAdmin(), acPlayer(user)),
       review: async (id, side, review, note) => acReview(await mcpAdmin(), id, side, review, note),
       scan: async (id) => acRescan(await mcpAdmin(), id),
+      liveScan: async (id) => acLiveScan(await mcpAdmin(), await me(), id),
       settings: async (set) => {
         const admin = await mcpAdmin();
         for (const [key, value] of Object.entries(set ?? {})) {
@@ -2300,8 +2402,8 @@ function adminVoid(g, voided) {
 const ADMIN_ROUTE = /^\/api\/games\/admin\/(?:(overview|games|players|ratings|settings|log)|games\/([A-Za-z0-9]{10})(?:\/(void|abort|token))?)\/?$/;
 
 // Fair play: GET anticheat (list), GET anticheat/<game>, POST anticheat/<game>/scan, POST anticheat/<game>/review {side, review, note},
-// GET anticheat/player/<user>.
-const AC_ROUTE = /^\/api\/games\/admin\/anticheat(?:\/(?:player\/([A-Za-z0-9_-]{3,24})|([A-Za-z0-9]{10})(?:\/(scan|review))?))?\/?$/;
+// POST anticheat/<game>/live (engine scan of an ongoing game so far), GET anticheat/player/<user>.
+const AC_ROUTE = /^\/api\/games\/admin\/anticheat(?:\/(?:player\/([A-Za-z0-9_-]{3,24})|([A-Za-z0-9]{10})(?:\/(scan|review|live))?))?\/?$/;
 
 async function handleAnticheatAdmin(req, res, m, url) {
   const [, user, id, action] = m;
@@ -2319,6 +2421,7 @@ async function handleAnticheatAdmin(req, res, m, url) {
   }
   if (!action) return send(res, 200, acGame(id, admin));
   if (action === 'scan') return send(res, 200, acRescan(admin, id));
+  if (action === 'live') return send(res, 202, acLiveScan(admin, admin, id));
   const body = await readJson(req);
   return send(res, 200, acReview(admin, id, body.side, body.review ?? null, body.note));
 }

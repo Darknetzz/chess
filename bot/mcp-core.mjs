@@ -7,7 +7,7 @@
 //   optional: analyse(fen, { lines, depth, ms }) -> { depth, lines: [{ cp, mate, depth, pv }] } (side to move's view) and
 //   analysisLimits { depth, ms }. Without analyse the analyze_position tool is not offered.
 //   optional: liveBlocked(state) -> true when analyze_position must refuse that ongoing game (fair play).
-//   optional: isAdmin() -> Promise<bool> and anticheat { list(opts), game(id), player(user), review(id, side, review, note), scan(id), settings(set) }:
+//   optional: isAdmin() -> Promise<bool> and anticheat { list(opts), game(id), player(user), review(id, side, review, note), scan(id), liveScan(id), settings(set) }:
 //   the fair-play tools (ADMIN_TOOLS), listed and callable only when isAdmin() is true.
 // Each returns the API game state or throws { status, code, message, extra } (the API error shape).
 // Speaks both protocol eras: 2026-07-28 (server/discover + per-request _meta) and the older
@@ -260,7 +260,7 @@ export const ADMIN_TOOLS = [
     name: 'anticheat_game',
     title: 'Fair-play report of a game (admin)',
     description: 'Admin only. Fair-play report of both human sides of one game, with per-move engine rank and centipawn loss, plus the think time of each move and ' +
-      'tab leaving per side (also while the game runs; refused in an ongoing game you play in unless its fair_view rule is on).',
+      'tab leaving per side (also while the game runs, plus the latest live scan from anticheat_live_scan; refused in an ongoing game you play in unless its fair_view rule is on).',
     inputSchema: { type: 'object', properties: { game_id: GAME_ID }, required: ['game_id'], additionalProperties: false },
     annotations: RO,
   },
@@ -285,9 +285,24 @@ export const ADMIN_TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: 'anticheat_live_scan',
+    title: 'Live fair-play scan of an ongoing game (admin)',
+    description: 'Admin only. Engine-scan an ongoing game as played so far: per human side engine top1/top3 match, ACPL, per-move rank and loss, ' +
+      'think times, tab leaving and a provisional score. Incremental (only new moves are analysed), kept in memory only: it never flags, never counts ' +
+      'in player totals, and the normal scan still runs when the game ends. Refused in a game you play in unless its fair_view rule is on.',
+    inputSchema: {
+      type: 'object',
+      properties: { game_id: GAME_ID, wait: { type: 'boolean', description: 'Wait up to about 25 s for the scan to finish (default true); else check later with anticheat_game' } },
+      required: ['game_id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
     name: 'anticheat_scan',
     title: 'Scan a game for fair play (admin)',
-    description: 'Admin only. Queue a finished game for a (new) fair-play scan of its human sides; check the result later with anticheat_game.',
+    description: 'Admin only. Queue a finished game for a (new) fair-play scan of its human sides; check the result later with anticheat_game. ' +
+      'For a game still being played use anticheat_live_scan.',
     inputSchema: { type: 'object', properties: { game_id: GAME_ID }, required: ['game_id'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -319,6 +334,23 @@ function reportText(r) {
   let out = `${head}: ${parts.join('; ')}${r.note ? `. Note: ${r.note}` : ''}`;
   if (r.moves?.length) out += `\n  per move (ply:rank/cp lost, - = not in top 3): ${r.moves.map((m) => `${m.ply}:${m.rank || '-'}/${m.loss}`).join(' ')}`;
   return out;
+}
+
+/** A live scan (acGame live.scan) as text. */
+function liveScanText(ls) {
+  if (!ls) return '';
+  const head = `\nLive scan (provisional, not stored) to ply ${ls.ply}${ls.behind ? `, ${ls.behind} ply(s) behind the game` : ''}: ${ls.status}${ls.error ? ` (${ls.error})` : ''}`;
+  const sides = ls.sides.map((r) => {
+    const who = `${r.user ? `@${r.user}` : r.name || 'guest'} (${r.side})`;
+    const parts = [r.score != null ? `score ${r.score}` : `no score yet (${r.error})`];
+    if (r.engine?.moves_scored) parts.push(`engine top1 ${pct(r.engine.top1)}, top3 ${pct(r.engine.top3)}, ACPL ${r.engine.acpl} over ${r.engine.moves_scored} moves`);
+    if (r.times) parts.push(`think time avg ${(r.times.mean_ms / 1000).toFixed(1)}s, spread ${r.times.cv}`);
+    if (r.focus) parts.push(`left the tab ${r.focus.blurs ?? 0}x for ${Math.round((r.focus.away_ms ?? 0) / 1000)}s`);
+    let out = `  ${who}: ${parts.join('; ')}`;
+    if (r.moves?.length) out += `\n    per move (ply:rank/cp lost, - = not in top 3): ${r.moves.map((m) => `${m.ply}:${m.rank || '-'}/${m.loss}`).join(' ')}`;
+    return out;
+  });
+  return [head, ...sides].join('\n');
 }
 
 const fail = (message) => {
@@ -765,8 +797,22 @@ ${describe(s, link)}`,
           + `\nLeft the tab: white ${lv.focus.white.blurs}x (${secs(lv.focus.white.away_ms)}), black ${lv.focus.black.blurs}x (${secs(lv.focus.black.away_ms)})`
         : '';
       const reports = d.sides.map(reportText).join('\n')
-        || `No fair-play report for game ${d.game_id} (${d.status === 'ongoing' ? 'still being played: scans run once it ends' : 'no human side, or not scanned: try anticheat_scan'}).`;
-      return { s: d, text: reports + liveText };
+        || `No fair-play report for game ${d.game_id} (${d.status === 'ongoing' ? 'still being played: the stored scan runs once it ends; anticheat_live_scan scans it so far' : 'no human side, or not scanned: try anticheat_scan'}).`;
+      return { s: d, text: reports + liveText + liveScanText(lv?.scan) };
+    }
+    case 'anticheat_live_scan': {
+      const id = reqStr(a.game_id, 'game_id');
+      let d = await backend.anticheat.liveScan(id);
+      if (a.wait !== false) {
+        const until = Date.now() + 25_000;
+        while (d.live?.scan?.status === 'running' && Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 500));
+          d = await backend.anticheat.game(id);
+        }
+      }
+      const ls = d.live?.scan;
+      const tail = ls?.status === 'running' ? '\nStill running: check again with anticheat_game.' : '';
+      return { s: d, text: `Live fair-play scan of game ${d.game_id}.${liveScanText(ls)}${tail}` };
     }
     case 'anticheat_player': {
       const p = await backend.anticheat.player(reqStr(a.user, 'user'));
