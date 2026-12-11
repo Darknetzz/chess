@@ -74,6 +74,13 @@ docker:
         for t in $VERSION_TAGS; do TAGS="$TAGS -t ghcr.io/darknetzz/$NAME:$t"; done
       else echo "GHCR_TOKEN unset: skipping GHCR"; fi
       [ -n "$TAGS" ] || { echo "No registry credentials set"; exit 1; }
+      # Layer cache in the project's own registry, so the slow mbstring layer (compiled under QEMU for arm64)
+      # is rebuilt only when the PHP base image changes. A cache problem never fails the build.
+      CACHE=""
+      if [ -n "${CI_REGISTRY:-}" ] && echo "$CI_JOB_TOKEN" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin; then
+        REF="$CI_REGISTRY_IMAGE/$NAME:buildcache"
+        CACHE="--cache-from type=registry,ref=$REF --cache-to type=registry,ref=$REF,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true"
+      fi
       docker run --privileged --rm tonistiigi/binfmt --install arm64
       docker context create ci
       docker buildx create --use --name multi ci
@@ -83,7 +90,7 @@ docker:
         --label org.opencontainers.image.source="$SOURCE_URL" \
         --annotation "index:org.opencontainers.image.source=$SOURCE_URL" \
         --annotation "index:org.opencontainers.image.description=$DESCRIPTION" \
-        $TAGS --push .
+        $CACHE $TAGS --push .
   retry:
     max: 1
     when: [runner_system_failure, stuck_or_timeout_failure]
