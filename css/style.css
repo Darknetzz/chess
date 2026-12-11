@@ -181,10 +181,14 @@ body {
   height: calc(var(--board-size) / 8);
   border: 0;
   border-radius: 6px;
-  background: var(--btn) center / 90% no-repeat;
+  background-color: var(--btn);
+  background-position: center;
+  background-size: 90%;
+  background-repeat: no-repeat;
   cursor: pointer;
 }
-.promo-btn:hover { background-color: var(--btn-hover); }
+/* Beats the generic button:hover `background` shorthand, which would reset size/repeat and tile the piece. */
+.promo .promo-btn:hover:not(:disabled) { background-color: var(--btn-hover); background-size: 90%; background-repeat: no-repeat; background-position: center; }
 
 /* Captured pieces */
 .captured {
@@ -590,6 +594,9 @@ a.fp-name:hover, a.fp-name:focus-visible { color: var(--accent); text-decoration
 .fp-verdict { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .fp-acts { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; }
 .fp-btn { display: inline-flex; padding: 3px; }
+.fp-live { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 12px; }
+.fp-live[hidden] { display: none; }
+.fp-live .icon { width: 14px; height: 14px; }
 .fp-btn .icon { width: 14px; height: 14px; }
 .fp-badge { display: inline-block; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 600; line-height: 17px; background: var(--btn); color: var(--muted); white-space: nowrap; }
 .fair-title .fp-badge { font-weight: 500; }
