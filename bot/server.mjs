@@ -1840,8 +1840,8 @@ function acView(a, detail = false) {
   };
 }
 
-/** Reports, newest first. flagged: only flagged; review: 'open' (flagged, not reviewed) | 'cleared' | 'confirmed'; user; status. */
-function acList({ flagged = false, review = null, user = null, status = null, before = 0, limit = 50 } = {}) {
+/** Reports, newest first. flagged: only flagged; review: 'open' (flagged, not reviewed) | 'cleared' | 'confirmed'; user; status; min_score / max_score (0-100). */
+function acList({ flagged = false, review = null, user = null, status = null, min_score = null, max_score = null, before = 0, limit = 50 } = {}) {
   const where = ['1'];
   const args = { limit: Math.min(500, Math.max(1, limit | 0 || 50)) };
   if (before | 0) args.before = before | 0;
@@ -1860,6 +1860,14 @@ function acList({ flagged = false, review = null, user = null, status = null, be
     if (!['pending', 'done', 'skipped', 'error'].includes(status)) throw err(400, 'invalid_status', '"status" must be pending, done, skipped or error');
     where.push('status = :status');
     args.status = status;
+  }
+  for (const [key, op] of [['min_score', '>='], ['max_score', '<=']]) {
+    const v = { min_score, max_score }[key];
+    if (v == null || v === '') continue;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 100) throw err(400, 'invalid_score', `"${key}" must be a whole number from 0 to 100`);
+    where.push(`score ${op} :${key}`);
+    args[key] = n;
   }
   if (args.before) where.push('updated_at < :before'); // node:sqlite refuses named parameters the statement doesn't use
   const rows = db.prepare(`SELECT * FROM anticheat WHERE ${where.join(' AND ')} ORDER BY updated_at DESC LIMIT :limit`).all(args);
@@ -2307,7 +2315,7 @@ async function handleAnticheatAdmin(req, res, m, url) {
   if (!id) {
     const p = url.searchParams;
     return send(res, 200, acList({ flagged: p.get('flagged') === '1', review: p.get('review') || null, user: p.get('user') || null, status: p.get('status') || null,
-      before: Number.parseInt(p.get('before'), 10) || 0, limit: Number.parseInt(p.get('limit'), 10) || 100 }));
+      min_score: p.get('min_score'), max_score: p.get('max_score'), before: Number.parseInt(p.get('before'), 10) || 0, limit: Number.parseInt(p.get('limit'), 10) || 100 }));
   }
   if (!action) return send(res, 200, acGame(id, admin));
   if (action === 'scan') return send(res, 200, acRescan(admin, id));

@@ -268,7 +268,7 @@ $('#ratings-table').on('click', 'button[data-act=games]', (e) => gamesOf(tables.
 // ---------- fair play ----------
 const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
 const FAIR_QUERY = {
-  open: { review: 'open' }, flagged: { flagged: '1' }, confirmed: { review: 'confirmed' }, cleared: { review: 'cleared' }, all: {},
+  open: { review: 'open' }, scored: { status: 'done' }, unflagged: { status: 'done', below_flag: true }, flagged: { flagged: '1' }, confirmed: { review: 'confirmed' }, cleared: { review: 'cleared' }, all: {},
   pending: { status: 'pending' }, skipped: { status: 'skipped' }, error: { status: 'error' },
 };
 function fairPlayer(r) {
@@ -305,31 +305,49 @@ loaders.fairplay = () => {
         { title: 'Game', data: 'game_id', render: (id, t, r) => `<a href="${ROOT}?game=${id}" target="_blank" rel="noopener" class="mono">${id}</a><br><span class="muted">${esc(r.result ?? '')}${r.voided ? ' · voided' : r.rated ? ' · rated' : ''}</span>` },
         { title: 'Player', data: null, orderable: false, render: (v, t, r) => fairPlayer(r) },
         { title: 'Score', data: 'score', className: 'dt-right', render: (v, t, r) => (t === 'display' ? fairScore(r) : v ?? -1) },
-        { title: 'Engine', data: null, orderable: false, render: (v, t, r) => fairEngine(r) },
-        { title: 'Time / focus', data: null, orderable: false, render: (v, t, r) => fairTimes(r) },
+        { title: 'Engine', data: null, className: 'dt-left', render: (v, t, r) => (t === 'display' ? (r.engine ? `top 1 <b>${pct(r.engine.top1)}</b>, top 3 ${pct(r.engine.top3)}<br><span class="muted">over ${r.engine.moves_scored} moves</span>` : '—') : r.engine?.top1 ?? -1) },
+        { title: 'ACPL', data: null, className: 'dt-right', render: (v, t, r) => (t === 'display' ? (r.engine?.acpl ?? '—') : r.engine?.acpl ?? 1e9) },
+        { title: 'Time / focus', data: null, className: 'dt-left', render: (v, t, r) => (t === 'display' ? fairTimes(r) : r.focus?.away_share ?? -1) },
         { title: '', data: null, orderable: false, className: 'dt-right', render: (v, t, r) => fairActions(r) },
       ],
     });
   }
   return reloadFair();
 };
+let fairFlagScore = 75;
 async function reloadFair() {
-  const q = new URLSearchParams({ ...FAIR_QUERY[$('#f-view').val()], limit: 500 });
+  const { below_flag: belowFlag, ...view } = FAIR_QUERY[$('#f-view').val()];
+  const q = new URLSearchParams({ ...view, limit: 500 });
   const user = $('#f-user').val().trim();
   if (user) q.set('user', user);
+  const bound = (sel) => {
+    const n = Number.parseInt($(sel).val(), 10);
+    return Number.isInteger(n) ? Math.min(100, Math.max(0, n)) : null;
+  };
+  const min = bound('#f-min');
+  let max = bound('#f-max');
+  if (belowFlag) max = Math.min(max ?? 100, Math.max(0, fairFlagScore - 1));
+  if (min != null) q.set('min_score', min);
+  if (max != null) q.set('max_score', max);
   try {
     const d = await bot(`anticheat?${q}`);
     const s = d.stats;
-    $('#f-stats').html(s.enabled
+    if (s.flag_score !== fairFlagScore && belowFlag) {
+      fairFlagScore = s.flag_score; // first load learned the real threshold: ask again with it
+      return reloadFair();
+    }
+    fairFlagScore = s.flag_score;
+    const capped = d.reports.length >= 500 ? ' Showing the newest 500 matches: narrow the filters to see older ones.' : '';
+    $('#f-stats').html((s.enabled
       ? `Flag from score <b>${s.flag_score}</b>. ${s.open} flag${s.open === 1 ? '' : 's'} to review, ${s.flagged} flagged in all; ${s.done} scored, ${s.skipped} too short, ${s.pending} waiting, ${s.error} failed.`
-      : `Fair play is <b>off</b> (<code>ANTICHEAT_ENABLED</code>): finished games are not queued. ${s.flagged} flagged earlier.`);
+      : `Fair play is <b>off</b> (<code>ANTICHEAT_ENABLED</code>): finished games are not queued. ${s.flagged} flagged earlier.`) + capped);
     tables.fairplay.clear().rows.add(d.reports).draw();
   } catch (e) {
     fail(e);
   }
 }
 $('#f-view').on('change', () => reloadFair());
-$('#f-user').on('input', debounce(() => reloadFair(), 350));
+$('#f-user, #f-min, #f-max').on('input', debounce(() => reloadFair(), 350));
 $('#f-reload').on('click', () => reloadFair());
 $('#fair-close').on('click', () => document.getElementById('fair-modal').close());
 

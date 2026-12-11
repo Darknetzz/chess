@@ -248,6 +248,8 @@ export const ADMIN_TOOLS = [
         flagged: { type: 'boolean', description: 'Only flagged reports (default false when review is given)' },
         user: str('Only this web-app account'),
         status: str('Scan status: pending, done, skipped (too short) or error', { enum: ['pending', 'done', 'skipped', 'error'] }),
+        min_score: int('Only reports scoring at least this (implies flagged false unless given)', 0, 100),
+        max_score: int('Only reports scoring at most this, e.g. below the flag threshold to see unflagged games (implies flagged false unless given)', 0, 100),
         limit: int('Most reports to return (default 20)', 1, 200),
       },
       additionalProperties: false,
@@ -744,9 +746,11 @@ ${describe(s, link)}`,
     }
     case 'anticheat_reports': {
       const review = optStr(a.review, 'review');
-      const flagged = a.flagged === undefined ? review === undefined : a.flagged === true;
+      const bounded = a.min_score !== undefined || a.max_score !== undefined;
+      const flagged = a.flagged === undefined ? review === undefined && !bounded : a.flagged === true;
       const d = await backend.anticheat.list({ flagged, review: review === 'any' ? null : review ?? (flagged && a.flagged === undefined ? 'open' : null),
-        user: optStr(a.user, 'user') || null, status: optStr(a.status, 'status') || null, limit: optInt(a.limit, 'limit') ?? 20 });
+        user: optStr(a.user, 'user') || null, status: optStr(a.status, 'status') || null,
+        min_score: optInt(a.min_score, 'min_score') ?? null, max_score: optInt(a.max_score, 'max_score') ?? null, limit: optInt(a.limit, 'limit') ?? 20 });
       const st = d.stats;
       const head = st.enabled ? `Fair play on (flag from score ${st.flag_score}): ${st.open} flag(s) to review, ${st.flagged} flagged in all, ${st.done} scored, ${st.skipped} too short, ${st.pending} waiting, ${st.error} failed.`
         : `Fair play is OFF (anticheat_enabled): finished games are not scanned.`;

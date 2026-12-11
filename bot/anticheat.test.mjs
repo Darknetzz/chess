@@ -157,6 +157,13 @@ test('finished human games are queued, scanned and reviewed by admins only', { t
     assert.ok(r.score >= 0 && r.score <= 100);
     assert.ok(r.moves.length === r.engine.moves_scored);
   }
+  const s = sides[0].score;
+  const ids = async (q) => (await rest(`/admin/anticheat?status=done&${q}`, { user: 'boss' })).data.reports.filter((r) => r.game_id === g.game_id && r.side === sides[0].side).length;
+  assert.equal(await ids(`min_score=${s}&max_score=${s}`), 1);
+  if (s < 100) assert.equal(await ids(`min_score=${s + 1}`), 0);
+  if (s > 0) assert.equal(await ids(`max_score=${s - 1}`), 0);
+  assert.equal((await rest('/admin/anticheat?max_score=101', { user: 'boss' })).status, 400);
+  assert.equal((await rest('/admin/anticheat?min_score=x', { user: 'boss' })).status, 400);
   const rev = await rest(`/admin/anticheat/${g.game_id}/review`, { method: 'POST', body: { side: 'white', review: 'cleared', note: 'book line' }, user: 'boss' });
   assert.equal(rev.status, 200, JSON.stringify(rev.data));
   assert.equal(rev.data.review, 'cleared');

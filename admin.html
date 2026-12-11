@@ -11,7 +11,7 @@
         integrity="sha384-IkYzSBi8dm4Cg6IWFobByqhtleZ+PI1q8HYZXz9QgfRw+9LiJ3uVKcGDIWZFa+0k"
         crossorigin="anonymous">
   <link rel="stylesheet" href="css/style.css?v=2">
-  <link rel="stylesheet" href="css/admin.css?v=2">
+  <link rel="stylesheet" href="css/admin.css?v=3">
   <script>
     try {
       const t = JSON.parse(localStorage.getItem('chess.settings.v1') || 'null')?.uiTheme;
@@ -24,7 +24,7 @@
   <script src="https://cdn.jsdelivr.net/npm/datatables.net@3.1.6/js/dataTables.min.js"
           integrity="sha384-rVfYp8STHLI/DT3kKVVklJV5zZ6ftcylQbUjoULxlqrbHGJeZe9YcPLFMm10o2iM"
           crossorigin="anonymous"></script>
-  <script type="module" src="js/admin.js?v=2"></script>
+  <script type="module" src="js/admin.js?v=3"></script>
 </head>
 <body class="admin">
   <!-- Same top navbar as index.html (js/nav.js). -->
@@ -113,6 +113,8 @@
           <label>Show
             <select id="f-view">
               <option value="open">Flagged, not reviewed</option>
+              <option value="scored">All scored games</option>
+              <option value="unflagged">Scored, not flagged</option>
               <option value="flagged">All flagged</option>
               <option value="confirmed">Confirmed</option>
               <option value="cleared">Cleared</option>
@@ -123,6 +125,8 @@
             </select>
           </label>
           <label>Player account <input id="f-user" placeholder="username" maxlength="24" autocomplete="off"></label>
+          <label>Score from <input id="f-min" class="score-input" type="number" min="0" max="100" step="1" placeholder="0"></label>
+          <label>to <input id="f-max" class="score-input" type="number" min="0" max="100" step="1" placeholder="100"></label>
           <button type="button" id="f-reload"><i data-icon="rotate-ccw"></i><span class="lbl">Reload</span></button>
         </div>
         <p id="f-stats" class="hint-text"></p>

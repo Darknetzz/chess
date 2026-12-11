@@ -12,6 +12,7 @@ body.admin { min-height: 100vh; }
 .admin-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 8px; }
 .admin-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .admin-filters select, .admin-filters input { width: auto; min-width: 180px; }
+.admin-filters input.score-input { min-width: 0; width: 5.5em; }
 .hint-text { font-size: 13px; color: var(--muted); }
 
 #ov-cards { display: flex; flex-wrap: wrap; gap: 8px 24px; }
