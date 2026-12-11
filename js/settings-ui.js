@@ -76,6 +76,8 @@ const MODAL_HTML = `
         <p id="apikey-error" class="modal-error"></p>
         <label class="check"><input type="checkbox" id="account-bot"> Bot account</label>
         <p class="muted">For a program that plays chess: it plays with this account's API key (header <code>X-Api-Key</code>; <code>BOT_KEY</code> for <code>bot/mcp.mjs</code> and <code>bot/random_bot.mjs</code>), so its sides count in ranked games. Bot games are rated on their own <b>Bots</b> ladder, apart from games between people.</p>
+        <label class="check"><input type="checkbox" id="account-feed-hidden"> Hide my games from the public feeds</label>
+        <p class="muted">Your games are left out of <b>Playing now</b> and <b>Latest results</b> on the Stats page. Ratings, the leaderboard and your profile stay as they are.</p>
       </fieldset>
     </form>
     <p id="settings-msg" class="modal-error"></p>

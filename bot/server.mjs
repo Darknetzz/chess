@@ -257,6 +257,11 @@ if (db.prepare('PRAGMA user_version').get().user_version < 17) {
     COMMIT;
   `);
 }
+// Accounts that keep their games out of the public feeds (live games, recent results): Settings → API keys & account.
+db.exec('CREATE TABLE IF NOT EXISTS feed_hidden (user TEXT PRIMARY KEY COLLATE NOCASE)');
+const feedHidden = new Set(db.prepare('SELECT user FROM feed_hidden').all().map((r) => r.user.toLowerCase()));
+const qFeed = { add: db.prepare('INSERT OR IGNORE INTO feed_hidden (user) VALUES (?)'), del: db.prepare('DELETE FROM feed_hidden WHERE user = ?') };
+const inFeed = (r) => ![r.white_user, r.black_user].some((u) => u && feedHidden.has(u.toLowerCase()));
 // ---------- settings ----------
 // Every runtime setting comes from its env var, unless the admin page stored an override in the settings table.
 // Secrets (MCP_TOKEN, MCP_LIBRARY_KEY) are never sent back; an empty override turns them off.
@@ -428,6 +433,7 @@ const q = {
     AND rated = 1 AND analysis = 0 AND eval_bar = 0 AND voided = 0 ORDER BY COALESCE(last_move_at, created_at), created_at`),
   // Latest finished games with at least one move per side (menu: recent results).
   recent: db.prepare(`SELECT * FROM games WHERE status NOT IN ('ongoing', 'aborted') AND voided = 0 AND instr(moves, ' ') > 0
+    AND COALESCE(white_user, '') NOT IN (SELECT user FROM feed_hidden) AND COALESCE(black_user, '') NOT IN (SELECT user FROM feed_hidden)
     ORDER BY COALESCE(last_move_at, created_at) DESC LIMIT ?`),
 };
 
@@ -1269,11 +1275,26 @@ function liveGames(limit) {
   const n = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 20));
   return {
     games: [...live.values()]
-      .filter((g) => g.row.status === 'ongoing' && g.row.joined_at != null && connected(g, 'w') && connected(g, 'b'))
+      .filter((g) => g.row.status === 'ongoing' && g.row.joined_at != null && connected(g, 'w') && connected(g, 'b') && inFeed(g.row))
       .sort((a, b) => (b.row.last_move_at || b.row.joined_at) - (a.row.last_move_at || a.row.joined_at))
       .slice(0, n)
       .map((g) => brief(g.row, g.chess)),
   };
+}
+
+/** GET / POST { hidden }: whether the signed-in account keeps its games out of the public feeds. */
+async function feedPrivacy(req) {
+  const user = await caller(req);
+  if (!user) throw err(401, 'no_account', 'Sign in to change this');
+  if (req.method === 'POST') {
+    if (!req.headers['x-api-key'] && req.headers['x-requested-with'] !== 'chess') throw err(403, 'csrf', 'Missing "X-Requested-With: chess" header');
+    const { hidden } = await readJson(req);
+    if (typeof hidden !== 'boolean') throw err(400, 'invalid_hidden', '"hidden" must be true or false');
+    (hidden ? qFeed.add : qFeed.del).run(user);
+    if (hidden) feedHidden.add(user.toLowerCase());
+    else feedHidden.delete(user.toLowerCase());
+  }
+  return { user, hidden: feedHidden.has(user.toLowerCase()) };
 }
 
 function recentGames(limit) {
@@ -2372,6 +2393,13 @@ async function handle(req, res) {
     recent: () => recentGames(url.searchParams.get('limit')),
     defaults: () => ({ fair_view: cfg.anticheat_fair_view }), // prefills the web client's New game dialog
   };
+  if (url.pathname === '/api/games/privacy') {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', 'GET, POST');
+      throw err(405, 'method_not_allowed', 'Use GET or POST for this endpoint');
+    }
+    return send(res, 200, await feedPrivacy(req));
+  }
   const named = /^\/api\/games\/(stats|leaderboard|live|recent|mine|defaults)\/?$/.exec(url.pathname)?.[1];
   if (named) {
     const want = named === 'mine' ? 'POST' : 'GET';

@@ -2,6 +2,7 @@
 /* global $ */
 import { api } from './api.js';
 import { initApiKeys } from './apikeys.js';
+import { botApi } from './botgame.js';
 import { initNav } from './nav.js';
 
 /**
@@ -89,6 +90,7 @@ export function initKeysSection() {
   async function resetKey() {
     $('#apikey-error').text('');
     if (!api.user) return;
+    botApi.feedHidden().then((r) => $('#account-feed-hidden').prop('checked', !!r.hidden), () => {});
     list.load([]);
     try {
       list.load((await api.listApiKeys()).keys);
@@ -103,6 +105,18 @@ export function initKeysSection() {
     try {
       const me = await api.setBot(on);
       api.user.bot = !!me.user?.bot;
+      $('#apikey-error').text('');
+    } catch (err) {
+      e.target.checked = !on;
+      $('#apikey-error').text(err.message || String(err));
+    }
+  });
+
+  // Keep this account's games out of Playing now / Latest results (stored by the game server).
+  $('#account-feed-hidden').on('change', async (e) => {
+    const on = e.target.checked;
+    try {
+      e.target.checked = !!(await botApi.feedHidden(on)).hidden;
       $('#apikey-error').text('');
     } catch (err) {
       e.target.checked = !on;

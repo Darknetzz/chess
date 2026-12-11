@@ -239,3 +239,25 @@ test('fair play in the game view: live think times and tab leaving; an admin who
   await rest('/admin/settings', { method: 'POST', body: { key: 'anticheat_fair_view', value: null }, user: 'boss' });
   WEB_ADMINS.delete('helper');
 });
+
+test('an account can keep its games out of the recent feed; guest games stay in', async () => {
+  const g = await foolsMate();
+  const { data: guest } = await rest('', { method: 'POST', body: {} });
+  for (const [move, token] of [['f2f3', guest.white_token], ['e7e5', guest.black_token]]) await rest(`/${guest.game_id}/move`, { method: 'POST', body: { token, move } });
+  await rest(`/${guest.game_id}/resign`, { method: 'POST', body: { token: guest.white_token } });
+  const recent = async () => (await rest('/recent?limit=50')).data.games.map((x) => x.game_id);
+  assert.ok((await recent()).includes(g.game_id));
+
+  assert.equal((await rest('/privacy')).status, 401);
+  assert.equal((await rest('/privacy', { user: 'bob' })).data.hidden, false);
+  const noCsrf = await fetch(`${base}/api/games/privacy`, { method: 'POST', headers: { Cookie: `chess_sid=${SIDS.bob}` }, body: '{"hidden":true}' });
+  assert.equal(noCsrf.status, 403);
+  assert.equal((await rest('/privacy', { method: 'POST', body: { hidden: true }, user: 'bob' })).data.hidden, true);
+  assert.equal((await rest('/privacy', { user: 'bob' })).data.hidden, true);
+  const hidden = await recent();
+  assert.ok(!hidden.includes(g.game_id));
+  assert.ok(hidden.includes(guest.game_id));
+
+  await rest('/privacy', { method: 'POST', body: { hidden: false }, user: 'bob' });
+  assert.ok((await recent()).includes(g.game_id));
+});
