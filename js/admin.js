@@ -439,27 +439,37 @@ function userBadges(r) {
 
 function userActions(r) {
   const b = [];
-  if (r.id !== null) b.push(btn('edit', 'user-pen', 'Edit: display name, password, picture, bot account, API keys'));
+  if (r.id !== null) b.push(btn('edit', 'user-pen', 'Edit: display name, password, picture, bot account, API keys, admin, ban, delete'));
   b.push(btn('games', 'history', 'Their games'));
-  if (r.id !== null) {
-    if (r.username.toLowerCase() !== me) {
-      if (r.admin !== 'env' && !r.banned_at) b.push(r.admin ? btn('unadmin', 'shield-off', 'Take away admin rights') : btn('makeadmin', 'shield-check', 'Make admin'));
-      if (!r.admin) b.push(r.banned_at ? btn('unban', 'undo-2', 'Lift the ban') : btn('ban', 'ban', 'Ban'));
-      b.push(btn('logout', 'log-out', 'Log out everywhere'), btn('delete', 'user-x', 'Delete account'));
-    }
-  }
   return `<div class="acts">${b.join('')}</div>`;
 }
 
-let banTarget = null;
-$('#users-table').on('click', 'button[data-act]', async (e) => {
+$('#users-table').on('click', 'button[data-act]', (e) => {
   const r = tables.users.row(e.currentTarget.closest('tr')).data();
   const act = e.currentTarget.dataset.act;
+  if (act === 'games') gamesOf(r.username);
+  if (act === 'edit') openEdit(r.id);
+});
+
+/** Account actions in the edit dialog (not for your own account): admin rights, ban, log out, delete. */
+function accountActions(u, section, ctx) {
+  if (u.username.toLowerCase() === me) return;
+  const b = [];
+  if (u.admin !== 'env' && !u.banned_at) b.push(u.admin ? ['unadmin', 'shield-off', 'Take away admin'] : ['makeadmin', 'shield-check', 'Make admin']);
+  if (!u.admin) b.push(u.banned_at ? ['unban', 'undo-2', 'Lift ban'] : ['ban', 'ban', 'Ban']);
+  b.push(['logout', 'log-out', 'Log out everywhere'], ['delete', 'user-x', 'Delete account']);
+  const state = u.admin === 'env' ? 'Admin (set in the environment).' : u.admin ? 'Admin.' : u.banned_at
+    ? `Banned ${fmtDate(u.banned_at * 1000)}${u.ban_reason ? `: ${u.ban_reason}` : ''}.` : '';
+  section.innerHTML = `<h3>Account</h3><div class="edit-row">${b.map(([act, ic, label]) => `<button type="button" data-act="${act}"${act === 'delete' ? ' class="danger"' : ''}>${icon(ic)}<span class="lbl">${label}</span></button>`).join('')}</div>`
+    + (state ? `<p class="hint-text">${esc(state)}</p>` : '');
+  section.querySelectorAll('button[data-act]').forEach((el) => el.addEventListener('click', () => accountAct(u, el.dataset.act, ctx)));
+}
+
+let banTarget = null;
+async function accountAct(r, act, ctx) {
   try {
-    if (act === 'games') return gamesOf(r.username);
-    if (act === 'edit') return openEdit(r.id);
     if (act === 'ban') {
-      banTarget = r;
+      banTarget = { r, ctx };
       $('#ban-user').text(r.username);
       $('#ban-reason').val('');
       $('#ban-error').text('');
@@ -478,18 +488,24 @@ $('#users-table').on('click', 'button[data-act]', async (e) => {
     }[act];
     if (!(await confirmDialog(ask, { ok: act === 'delete' ? 'Delete account' : 'OK' }))) return;
     await php(call ? call[0] : act, { method: 'POST', body: { id: r.id, ...(call ? call[1] : {}) } });
-    loaders.users();
+    ctx.changed();
+    if (act === 'delete') return ctx.close();
+    await ctx.reload();
+    ctx.msg({ makeadmin: 'Now an admin.', unadmin: 'No longer an admin.', unban: 'Ban lifted.', logout: 'Logged out everywhere.' }[act]);
   } catch (err) {
-    fail(err);
+    ctx.msg(err.message || String(err), true);
   }
-});
+}
 $('#ban-cancel').on('click', () => document.getElementById('ban-modal').close());
 $('#ban-form').on('submit', async (e) => {
   e.preventDefault();
   try {
-    await php('ban', { method: 'POST', body: { id: banTarget.id, banned: true, reason: $('#ban-reason').val() } });
+    const { r, ctx } = banTarget;
+    await php('ban', { method: 'POST', body: { id: r.id, banned: true, reason: $('#ban-reason').val() } });
     document.getElementById('ban-modal').close();
-    loaders.users();
+    ctx.changed();
+    await ctx.reload();
+    ctx.msg('Banned and logged out everywhere.');
   } catch (err) {
     $('#ban-error').text(err.message);
   }
@@ -529,6 +545,7 @@ const editor = initAccountEdit({
       nav.render(api.user);
     }
   },
+  extra: accountActions,
   onClose(changed) {
     if (!changed) return;
     if (loaded.has('users')) loaders.users();

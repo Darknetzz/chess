@@ -41,13 +41,15 @@ function settings_view(): array
     ];
 }
 
-/** Account as the Edit dialog shows it. */
+/** Account as the Edit dialog shows it (admin, banned_at, ban_reason: for its Account actions). */
 function user_view(array $r): array
 {
     $settings = json_decode((string)$r['settings'], true);
     $name = is_array($settings) && is_string($settings['playerName'] ?? null) && trim($settings['playerName']) !== '' ? trim($settings['playerName']) : null;
     return ['id' => (int)$r['id'], 'username' => $r['username'], 'name' => $name, 'avatar' => $r['has_avatar'] ? (int)$r['avatar_v'] : 0,
-        'bot' => (int)$r['is_bot'] === 1, 'keys' => api_keys((int)$r['id'])];
+        'bot' => (int)$r['is_bot'] === 1, 'keys' => api_keys((int)$r['id']),
+        'admin' => in_array(strtolower($r['username']), admin_users(), true) ? 'env' : ((int)$r['is_admin'] === 1 ? 'granted' : null),
+        'banned_at' => $r['banned_at'] === null ? null : (int)$r['banned_at'], 'ban_reason' => $r['ban_reason']];
 }
 
 function password_field(array $in): string
@@ -87,7 +89,7 @@ if (method() === 'GET') {
             $byName = isset($_GET['u']);
             $id = $byName ? (string)$_GET['u'] : filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
             if ($id === false || ($byName && !preg_match(USERNAME_RE, $id))) fail(400, 'Invalid id');
-            $st = $pdo->prepare('SELECT id, username, settings, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot FROM users WHERE ' . ($byName ? 'username' : 'id') . ' = ?');
+            $st = $pdo->prepare('SELECT id, username, settings, avatar IS NOT NULL AS has_avatar, avatar_v, is_bot, is_admin, banned_at, ban_reason FROM users WHERE ' . ($byName ? 'username' : 'id') . ' = ?');
             $st->execute([$id]);
             $r = $st->fetch() ?: fail(404, 'No such user');
             respond(user_view($r));

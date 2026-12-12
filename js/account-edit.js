@@ -18,10 +18,11 @@ const NOPM = 'data-bwignore data-1p-ignore data-lpignore="true"';
  *   keyCreate(u, label), keyRotate(u, id) -> {key, keys};  keyRevoke(u, id) -> {keys}
  * @param {object} opts
  *   self                 editing your own account: asks for the current password, texts say "you"
+ *   extra(u, section, ctx)  fills an extra last section on each open (empty: hidden); ctx = { reload(), close(), changed() }
  *   onChange(what, u)    after a change ('name' | 'password' | 'avatar' | 'bot' | 'keys'), u updated
  *   onClose(changed, u)  when the dialog closes
  */
-export function initAccountEdit(ops, { self = false, onChange, onClose } = {}) {
+export function initAccountEdit(ops, { self = false, onChange, onClose, extra } = {}) {
   const dlg = document.createElement('dialog');
   dlg.className = 'edit-dialog';
   dlg.innerHTML = `
@@ -62,6 +63,7 @@ export function initAccountEdit(ops, { self = false, onChange, onClose } = {}) {
       <h3>API keys</h3>
       <div class="ed-keys"></div>
     </section>
+    <section class="ed-extra" hidden></section>
     <p class="edit-msg"></p>
     <div class="buttons one">
       <button type="button" class="ed-close">${icon('x')}<span class="lbl">Close</span></button>
@@ -156,10 +158,10 @@ export function initAccountEdit(ops, { self = false, onChange, onClose } = {}) {
   });
 
   /** Load the account (ops.load(ref)) and show the dialog. Throws when it can't be loaded. */
-  async function open(ref) {
+  async function open(ref, keepChanged = false) {
     const acct = await ops.load(ref);
     u = acct;
-    changed = false;
+    if (!keepChanged) changed = false;
     keys.load(u.keys);
     if (!self) $('.ed-user').textContent = u.username;
     $('.ed-name').value = u.name || '';
@@ -168,6 +170,15 @@ export function initAccountEdit(ops, { self = false, onChange, onClose } = {}) {
     $('.ed-bot').checked = !!u.bot;
     msg('');
     renderHead();
+    const ex = $('.ed-extra');
+    ex.innerHTML = '';
+    extra?.(u, ex, {
+      reload: () => open(u.id, true),
+      close: () => dlg.close(),
+      changed: () => { changed = true; },
+      msg,
+    });
+    ex.hidden = !ex.childElementCount;
     if (!dlg.open) dlg.showModal();
   }
 
