@@ -1,6 +1,7 @@
 // Fair play in the game view, for admins only: per side the scan report (after the game) and what the server records
 // while it runs (think time per move, leaving the tab), an on-demand live engine scan of an ongoing game (provisional,
-// not stored), review buttons, and optional marks in the move list.
+// not stored), engine lookups (server Stockfish asked about a live position of the game through MCP analyze_position),
+// review buttons, and optional marks in the move list.
 // An admin who plays in an ongoing game sees nothing unless the game's fair_view rule is on (the server checks too).
 import { api } from './api.js';
 import { esc } from './util.js';
@@ -82,6 +83,10 @@ const spreadCls = (t) => (t.cv != null && t.n >= 8 && t.cv < 0.3 ? 'warn' : '');
 const top1Cls = (x) => (x == null ? '' : x >= 0.7 ? 'bad' : x >= 0.55 ? 'warn' : 'ok');
 const acplCls = (x) => (x == null ? '' : x <= 10 ? 'bad' : x <= 20 ? 'warn' : 'ok');
 
+/** Engine lookups (MCP analyze_position on the live position) made while this side was to move. */
+const sideLookups = (side) => (data.lookups || []).filter((l) => l.side === side);
+const lookupWho = (l) => (l.user ? `@${l.user}${l.own ? ' (this side)' : ''}` : `no account, ${l.ip || '?'}`);
+
 /** Report of a side: the stored scan, or while the game runs the live scan. */
 function report(side) {
   return data.sides.find((x) => x.side === side) || data.live.scan?.sides?.find((x) => x.side === side) || null;
@@ -137,6 +142,12 @@ function sideHtml(s, side) {
       ? stat('Think time', `${secs(t.mean)} avg <span class="muted">over ${t.n} moves</span>`)
       : stat('Think time', '<span class="muted">none yet</span>'));
     if (t) rows.push(stat('Spread', t.cv == null ? '—' : t.cv.toFixed(2), spreadCls(t), 'Variation of think times: very even times (low spread) can point to an engine'));
+    const lk = sideLookups(side);
+    const followed = lk.filter((l) => l.followed).length;
+    rows.push(stat('Engine lookups', lk.length ? `${lk.length}× <span class="muted">· ${followed} played</span>` : '0', lk.length ? 'bad' : 'ok',
+      lk.length
+        ? lk.map((l) => `Ply ${l.ply + 1}: asked by ${lookupWho(l)}, engine ${l.best || '?'}, ${l.played == null ? 'not played yet' : `played ${l.played}`}`).join('\n')
+        : 'Server Stockfish (MCP analyze_position) asked about this side’s position while it was to move'));
     rows.push(stat('Left the tab', `${f.blurs}×${f.away_ms ? ` <span class="muted">· ${secs(f.away_ms)} away</span>` : ''}`, tabCls(f), 'Times this side left the tab while on move, and for how long'));
   }
   const acts = [];
@@ -235,9 +246,11 @@ export function fairMark(ply) {
   const ms = lv.times[ply - lv.start_ply - 1];
   const side = moverOf(lastServer, ply) === 'w' ? 'white' : 'black';
   const m = report(side)?.moves?.find((x) => x.ply === ply);
-  const cls = m ? (m.rank === 1 ? ' fp-r1' : m.rank ? ' fp-r23' : ' fp-r0') : '';
-  const title = [ms != null && `Think time ${secs(ms)}`, m && (m.rank ? `engine choice #${m.rank}` : 'not in the engine’s top 3'), m && `lost ${m.loss} cp`].filter(Boolean).join(', ');
-  if (ms == null && !m) return null;
+  const lk = (data.lookups || []).filter((l) => l.ply === ply - 1);
+  const cls = (m ? (m.rank === 1 ? ' fp-r1' : m.rank ? ' fp-r23' : ' fp-r0') : '') + (lk.length ? ' fp-lk' : '');
+  const title = [lk.length && `Engine lookup before this move by ${lk.map(lookupWho).join(', ')} (engine: ${lk.map((l) => l.best || '?').join(', ')})`,
+    ms != null && `Think time ${secs(ms)}`, m && (m.rank ? `engine choice #${m.rank}` : 'not in the engine’s top 3'), m && `lost ${m.loss} cp`].filter(Boolean).join(', ');
+  if (ms == null && !m && !lk.length) return null;
   return { cls: ` fp${cls}`, title, html: ms != null ? `<span class="fp-t">${secs(ms)}</span>` : '' };
 }
 

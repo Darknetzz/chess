@@ -257,6 +257,19 @@ if (db.prepare('PRAGMA user_version').get().user_version < 17) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 18) {
+  // Fair play: MCP analyze_position calls whose position was the current position of an ongoing game (ply = moves played, side = to move).
+  // user: the caller's account (X-Api-Key), ip: its address; best: the engine's first move (null if the analysis failed).
+  db.exec(`
+    BEGIN;
+    CREATE TABLE engine_lookups (
+      id INTEGER PRIMARY KEY, game_id TEXT NOT NULL, ply INTEGER NOT NULL, side TEXT NOT NULL, user TEXT COLLATE NOCASE, ip TEXT, best TEXT, ts INTEGER NOT NULL
+    );
+    CREATE INDEX engine_lookups_game ON engine_lookups(game_id);
+    PRAGMA user_version = 18;
+    COMMIT;
+  `);
+}
 // Accounts that keep their games out of the public feeds (live games, recent results): Settings → API keys & account.
 db.exec('CREATE TABLE IF NOT EXISTS feed_hidden (user TEXT PRIMARY KEY COLLATE NOCASE)');
 const feedHidden = new Set(db.prepare('SELECT user FROM feed_hidden').all().map((r) => r.user.toLowerCase()));
@@ -1718,6 +1731,9 @@ const qac = {
   get: db.prepare('SELECT * FROM anticheat WHERE game_id = ? ORDER BY side DESC'),
   one: db.prepare('SELECT * FROM anticheat WHERE game_id = ? AND side = ?'),
   review: db.prepare('UPDATE anticheat SET review = ?, reviewer = ?, note = ?, updated_at = ? WHERE game_id = ? AND side = ?'),
+  lookup: db.prepare('INSERT INTO engine_lookups (game_id, ply, side, user, ip, best, ts) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+  lookups: db.prepare('SELECT ply, side, user, ip, best, ts FROM engine_lookups WHERE game_id = ? ORDER BY id'),
+  lookupCount: db.prepare('SELECT COUNT(*) AS n FROM engine_lookups WHERE game_id = ? AND side = ?'),
   player: db.prepare(`SELECT COUNT(*) AS games, SUM(status = 'done') AS scored, AVG(CASE WHEN status = 'done' THEN score END) AS avg_score,
     MAX(score) AS max_score, SUM(flagged) AS flagged, SUM(review = 'confirmed') AS confirmed, SUM(review = 'cleared') AS cleared,
     AVG(top1) AS top1, AVG(acpl) AS acpl, SUM(blurs) AS blurs, SUM(away_ms) AS away_ms FROM anticheat WHERE user = ?`),
@@ -1917,6 +1933,44 @@ function reportFocus(g, body) {
   return state(g);
 }
 
+/** Position key for matching: placement, side to move, castling, en passant (no move counters). */
+const posKey = (fen) => fen.split(' ').slice(0, 4).join(' ');
+
+/** Ongoing games whose current position is this FEN: [{ g, ply, side }]. Called when analyze_position starts. */
+function liveMatches(fen) {
+  const key = posKey(fen);
+  const out = [];
+  for (const g of live.values()) {
+    if (g.row.status === 'ongoing' && posKey(g.chess.fen()) === key) out.push({ g, ply: g.chess.history().length, side: g.chess.turn() });
+  }
+  return out;
+}
+
+/** Record engine lookups of live positions (best: the engine's first move, or null). */
+function recordLookups(matches, user, ip, best) {
+  const now = Date.now();
+  for (const m of matches) {
+    qac.lookup.run(m.g.row.id, m.ply, m.side, user || null, ip || null, best || null, now);
+    console.log(`fair play: engine lookup of ${m.g.row.id} ply ${m.ply} (${SIDE[m.side]} to move) by ${user || ip || 'unknown'}`);
+  }
+}
+
+/**
+ * Engine lookups of a game's live positions. own: the caller's account plays the side to move;
+ * played: the move that side then made (null while it hasn't), followed: it was the engine's first choice.
+ */
+function lookupsView(row) {
+  const moves = row.moves ? row.moves.split(' ') : [];
+  return qac.lookups.all(row.id).map((l) => {
+    const played = moves[l.ply] ?? null;
+    const plays = row[`${SIDE[l.side]}_user`];
+    return {
+      ply: l.ply, side: SIDE[l.side], user: l.user, ip: l.ip, own: same(l.user, plays), best: l.best, played,
+      followed: played != null && l.best != null ? played === l.best : null, at: l.ts,
+    };
+  });
+}
+
 /** One anticheat row for admins (REST and MCP). detail: include the per-move list. */
 function acView(a, detail = false) {
   const g = q.get.get(a.game_id);
@@ -1929,6 +1983,7 @@ function acView(a, detail = false) {
     times: a.t_n ? { moves: a.t_n, mean_ms: a.t_mean_ms, cv: a.t_cv } : null,
     focus: a.blurs == null && a.away_ms == null ? null : { blurs: a.blurs, away_ms: a.away_ms, away_share: a.away_share },
     review: a.review, reviewer: a.reviewer, note: a.note,
+    lookups: qac.lookupCount.get(a.game_id, a.side).n, // engine lookups of this side's positions while the game ran
     created_at: a.created_at, updated_at: a.updated_at,
     ...(detail && a.detail ? { moves: JSON.parse(a.detail).map(([ply, rank, loss]) => ({ ply, rank, loss })) } : {}),
   };
@@ -2003,6 +2058,8 @@ function acGame(id, admin = null) {
       start_ply: row.start_ply || 0, times: row.move_times ? row.move_times.split(' ').map(Number) : [], focus: { white: away('w'), black: away('b') },
       scan: liveScanView(id, row),
     },
+    // MCP analyze_position calls on this game's position while it was being played (any source: game id, FEN, PGN).
+    lookups: lookupsView(row),
   };
 }
 
@@ -2140,7 +2197,20 @@ function mcpBackend(req, signal) {
     library: (key, query) => libraryFetch(LIBRARY_API_URL, key, query),
     libraryKey: cfg.mcp_library_key || undefined,
     ...(cfg.analysis_max_procs > 0 && {
-      analyse: (fen, opts) => analysers.analyse(cleanFen(fen), opts),
+      analyse: async (fen, opts) => {
+        const clean = cleanFen(fen);
+        const hits = liveMatches(clean); // matched now: the position may change while the engine thinks
+        if (!hits.length) return analysers.analyse(clean, opts);
+        // Only a key the caller sent names it (the server's default key would name the owner for everyone).
+        const who = req.headers['x-api-key'] ? await me().catch(() => null) : null;
+        let r;
+        try {
+          r = await analysers.analyse(clean, opts);
+        } finally {
+          recordLookups(hits, who, clientIp(req), r?.lines?.[0]?.pv?.[0]);
+        }
+        return r;
+      },
       analysisLimits: { depth: cfg.analysis_max_depth, ms: cfg.analysis_max_ms },
     }),
     // Fair play: no engine analysis of an ongoing game a person plays in (unless its rules allow analysis).

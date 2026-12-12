@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { scoreSide, timeStats } from './anticheat.mjs';
+import { Chess } from '../vendor/chess.js/chess.js';
 
 const SIDS = { alice: 'sidalice0123456789', bob: 'sidbob00123456789', boss: 'sidboss0123456789' };
 const KEYS = { alice: `ck_${'a'.repeat(43)}`, boss: `ck_${'c'.repeat(43)}` };
@@ -253,4 +254,29 @@ test('live scan of an ongoing game: admin only, incremental, not stored, gone on
   const late = await rest(`/admin/anticheat/${id}/live`, { method: 'POST', body: {}, user: 'boss' });
   assert.equal(late.status, 409);
   assert.equal(late.data.error, 'not_ongoing');
+});
+
+test('engine lookups: analyze_position on a live position is recorded, also through a FEN', { timeout: 60_000 }, async () => {
+  await setting('anticheat_block_live_analysis', true);
+  const g = await game(RUY.slice(0, 9));
+  const id = g.game_id;
+  const c = new Chess();
+  for (const m of RUY.slice(0, 9)) c.move({ from: m.slice(0, 2), to: m.slice(2, 4) });
+  // The FEN gets past the live-game block, but not past the record.
+  const r = await tool('analyze_position', { fen: c.fen(), depth: 4, time_ms: 200 }, KEYS.alice);
+  assert.equal(r.isError, false, r.content[0].text);
+  await tool('analyze_position', { fen: new Chess().fen(), depth: 4, time_ms: 200 }, KEYS.alice); // no live game there
+  let d = (await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data;
+  assert.equal(d.lookups.length, 1);
+  assert.deepEqual({ ...d.lookups[0], at: 0 }, {
+    ply: 9, side: 'black', user: 'alice', ip: d.lookups[0].ip, own: false, best: r.structuredContent.lines[0].best_move, played: null, followed: null, at: 0,
+  });
+  await rest(`/${id}/move`, { method: 'POST', body: { token: g.black_token, move: RUY[9] } });
+  d = (await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data;
+  assert.equal(d.lookups[0].played, RUY[9]);
+  assert.equal(d.lookups[0].followed, RUY[9] === d.lookups[0].best);
+  assert.match((await tool('anticheat_game', { game_id: id }, KEYS.boss)).content[0].text, /Engine lookups \(analyze_position on the live position\): 1/);
+  await rest(`/${id}/resign`, { method: 'POST', body: { token: g.black_token } });
+  const rep = (await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data.sides.find((s) => s.side === 'black');
+  assert.equal(rep.lookups, 1);
 });

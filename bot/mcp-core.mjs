@@ -260,7 +260,7 @@ export const ADMIN_TOOLS = [
     name: 'anticheat_game',
     title: 'Fair-play report of a game (admin)',
     description: 'Admin only. Fair-play report of both human sides of one game, with per-move engine rank and centipawn loss, plus the think time of each move and ' +
-      'tab leaving per side (also while the game runs, plus the latest live scan from anticheat_live_scan; refused in an ongoing game you play in unless its fair_view rule is on).',
+      'tab leaving per side (also while the game runs, plus the latest live scan from anticheat_live_scan), and engine lookups: analyze_position calls on the position of the game while it ran, by whom, and whether the engine move was then played (also for bot games; refused in an ongoing game you play in unless its fair_view rule is on).',
     inputSchema: { type: 'object', properties: { game_id: GAME_ID }, required: ['game_id'], additionalProperties: false },
     annotations: RO,
   },
@@ -326,14 +326,26 @@ const pct = (x) => (x == null ? '-' : `${Math.round(x * 100)}%`);
 function reportText(r) {
   const who = `${r.user ? `@${r.user}` : r.name || 'guest'} (${r.side})${r.opponent ? ` vs ${r.opponent}` : ''}`;
   const head = `Game ${r.game_id} ${r.result ?? ''}${r.voided ? ' [voided]' : ''}: ${who}`;
-  if (r.status !== 'done') return `${head}: ${r.status}${r.error ? ` (${r.error})` : ''}`;
+  const looked = r.lookups ? `; ENGINE LOOKUPS during the game: ${r.lookups}` : '';
+  if (r.status !== 'done') return `${head}: ${r.status}${r.error ? ` (${r.error})` : ''}${looked}`;
   const parts = [`score ${r.score}${r.flagged ? ' FLAGGED' : ''}${r.review ? `, reviewed: ${r.review}${r.reviewer ? ` by ${r.reviewer}` : ''}` : ''}`];
   if (r.engine) parts.push(`engine top1 ${pct(r.engine.top1)}, top3 ${pct(r.engine.top3)}, ACPL ${r.engine.acpl} over ${r.engine.moves_scored} moves`);
   if (r.times) parts.push(`think time avg ${(r.times.mean_ms / 1000).toFixed(1)}s, spread ${r.times.cv}`);
   if (r.focus) parts.push(`left the tab ${r.focus.blurs ?? 0}x for ${Math.round((r.focus.away_ms ?? 0) / 1000)}s${r.focus.away_share != null ? ` (${pct(r.focus.away_share)} of think time)` : ''}`);
-  let out = `${head}: ${parts.join('; ')}${r.note ? `. Note: ${r.note}` : ''}`;
+  let out = `${head}: ${parts.join('; ')}${looked}${r.note ? `. Note: ${r.note}` : ''}`;
   if (r.moves?.length) out += `\n  per move (ply:rank/cp lost, - = not in top 3): ${r.moves.map((m) => `${m.ply}:${m.rank || '-'}/${m.loss}`).join(' ')}`;
   return out;
+}
+
+/** Engine lookups of a game's live positions (acGame lookups) as text. */
+function lookupsText(ls) {
+  if (!ls?.length) return '\nEngine lookups: none (no analyze_position call on a position of this game while it was played).';
+  const rows = ls.map((l) => {
+    const who = l.user ? `@${l.user}${l.own ? ' (plays that side)' : ''}` : `no account (${l.ip || '?'})`;
+    const then = l.played == null ? 'not played yet' : `played ${l.played}${l.followed ? ' = engine choice' : ''}`;
+    return `  ply ${l.ply}, ${l.side} to move, ${new Date(l.at).toISOString()}: by ${who}; engine best ${l.best ?? '-'}, ${then}`;
+  });
+  return `\nEngine lookups (analyze_position on the live position): ${ls.length}, ${ls.filter((l) => l.followed).length} followed\n${rows.join('\n')}`;
 }
 
 /** A live scan (acGame live.scan) as text. */
@@ -798,7 +810,7 @@ ${describe(s, link)}`,
         : '';
       const reports = d.sides.map(reportText).join('\n')
         || `No fair-play report for game ${d.game_id} (${d.status === 'ongoing' ? 'still being played: the stored scan runs once it ends; anticheat_live_scan scans it so far' : 'no human side, or not scanned: try anticheat_scan'}).`;
-      return { s: d, text: reports + liveText + liveScanText(lv?.scan) };
+      return { s: d, text: reports + liveText + liveScanText(lv?.scan) + lookupsText(d.lookups) };
     }
     case 'anticheat_live_scan': {
       const id = reqStr(a.game_id, 'game_id');
