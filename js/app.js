@@ -183,6 +183,18 @@ function players() {
   return state.humanColor === 'w' ? { w: me, b: bot } : { w: bot, b: me };
 }
 
+/**
+ * players() for display. One account on both sides (an agent playing both seats, or itself) says nothing about who
+ * each seat is, and its display names need not match the account: show those seats by name, without its picture or profile.
+ */
+function shownPlayers() {
+  const who = players();
+  if (!remote && !state.replay) return who;
+  const { w, b } = who;
+  if (!w.user || !b.user || w.user.toLowerCase() !== b.user.toLowerCase()) return who;
+  return { w: { ...w, user: null }, b: { ...b, user: null } };
+}
+
 /** Names and accounts of the live game's players, as saved-game fields. */
 function playerNames() {
   const { w, b } = players();
@@ -797,7 +809,7 @@ function renderCaptured(pieces) {
     const d = c === 'w' ? material : -material;
     return d > 0 ? `<span class="lead">+${d}</span>` : '';
   };
-  const who = players();
+  const who = shownPlayers();
   const name = (c) => {
     const p = who[c];
     return `${avatarHtml(p, 'lg')}<span class="player"${p.user ? ` data-user="${esc(p.user)}"` : ''}>${esc(p.name)}</span>`;
@@ -830,7 +842,7 @@ function update() {
   $('#replay-bar').prop('hidden', !replay);
   if (replay) {
     const r = state.replay.rec;
-    const who = players();
+    const who = shownPlayers();
     setHtml('#replay-title', `${playerHtml(who.w)} <span class="muted">vs</span> ${playerHtml(who.b)}${r.title ? ` — ${esc(r.title)}` : ''}`);
     const sp = String(s.autoplaySpeed);
     if (!$(`#autoplay-speed option[value="${sp}"]`).length) $('#autoplay-speed').append(`<option value="${sp}">${sp} s</option>`);
@@ -1699,7 +1711,7 @@ function renderNet() {
   fairUpdate(remote);
   if (!remote) return;
   const s = remote.server;
-  const who = players();
+  const who = shownPlayers();
   const rows = ['white', 'black'].map((side) => {
     const c = side[0];
     const p = s?.players?.[side] || {};
