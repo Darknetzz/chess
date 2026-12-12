@@ -91,3 +91,6 @@ a.btn-like[hidden] { display: none; }
 /* Users: long display names (up to 40 characters) wrap instead of widening the table. */
 #users-table td.u-name { min-width: 8em; max-width: 14em; overflow-wrap: anywhere; }
 
+/* Users: avatar, name and badges on one line; badges never wrap between each other. */
+#users-table .u-acc-in { display: flex; align-items: center; gap: 6px; }
+#users-table .u-badges { display: inline-flex; gap: 4px; white-space: nowrap; }

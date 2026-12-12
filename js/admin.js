@@ -9,6 +9,7 @@ import { initProfile } from './profile.js';
 import { initAccountEdit } from './account-edit.js';
 import { initSettingsUi } from './settings-ui.js';
 import { initKeysSection } from './account.js';
+import { avatarHtml, noteAvatar } from './avatar.js';
 import * as Settings from './settings.js';
 
 const API = new URL('../api/', import.meta.url);
@@ -399,6 +400,7 @@ loaders.users = async () => {
   }
   const byName = new Map(players.map((p) => [p.user.toLowerCase(), p]));
   const rows = users.map((u) => ({ ...u, online: byName.get(u.username.toLowerCase()) || null }));
+  for (const u of users) noteAvatar(u.username, u.avatar);
   const known = new Set(users.map((u) => u.username.toLowerCase()));
   // Usernames still on games but without an account (deleted accounts).
   for (const p of players) if (!known.has(p.user.toLowerCase())) rows.push({ id: null, username: p.user, name: null, online: p, created_at: null, last_seen: null, saved_games: 0, api_keys: 0, avatar: 0 });
@@ -408,7 +410,7 @@ loaders.users = async () => {
       pageLength: 50,
       order: [[2, 'desc']],
       columns: [
-        { title: 'Account', data: 'username', render: (u, t, r) => (t !== 'display' ? u : `${userLink(u)}${userBadges(r)}`) },
+        { title: 'Account', data: 'username', className: 'u-acc', render: (u, t, r) => (t !== 'display' ? u : `<div class="u-acc-in">${avatarHtml({ user: r.id === null ? null : u, name: u }, 'sm')}${userLink(u)}${userBadges(r)}</div>`) },
         { title: 'Name', data: 'name', className: 'u-name', render: (v, t) => (t !== 'display' ? v ?? '' : v ? esc(v) : '<span class="muted">—</span>') },
         { title: 'Joined', data: 'created_at', render: (v, t) => (t === 'display' ? fmtDay(v && v * 1000) : v ?? 0) },
         { title: 'Last seen', data: 'last_seen', render: (v, t) => (t === 'display' ? (v ? `<span title="${esc(fmtDate(v * 1000))}">${esc(ago(v * 1000))}</span>` : '<span class="muted">—</span>') : v ?? 0) },
@@ -432,7 +434,7 @@ function userBadges(r) {
   if (r.bot) b.push(badge('bot'));
   if (r.banned_at) b.push(`<span class="badge bad" title="${esc(`Banned ${fmtDate(r.banned_at * 1000)}${r.ban_reason ? `: ${r.ban_reason}` : ''}`)}">banned</span>`);
   if (r.id === null) b.push(badge('no account', 'warn'));
-  return b.length ? ` ${b.join(' ')}` : '';
+  return b.length ? `<span class="u-badges">${b.join('')}</span>` : '';
 }
 
 function userActions(r) {
