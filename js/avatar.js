@@ -59,6 +59,16 @@ export function avatarHtml({ name = '', user = null, kind = null } = {}, size = 
   return `<span class="avatar av-${size}${sys ? ' av-sys' : ''}" style="--hue:${hue(user || name)}"${link}${link ? '' : ' aria-hidden="true"'}>${inner}${img}</span>`;
 }
 
+/**
+ * The two players of an online game as shown. One account on both sides (an agent playing both seats, or itself) says
+ * nothing about who each seat is, and display names need not match the account: such seats show by name, without the
+ * account's picture or profile link.
+ */
+export function seats(w, b) {
+  if (!w.user || !b.user || w.user.toLowerCase() !== b.user.toLowerCase()) return { w, b };
+  return { w: { ...w, user: null }, b: { ...b, user: null } };
+}
+
 /** Avatar followed by the name; the name links to the profile when the player is an account. bot: a bot account (badge). */
 export function playerHtml(p, size = 'sm') {
   const name = esc(p.name || '?');

@@ -4,10 +4,16 @@ import { store } from './store.js';
 import { recordToPgn, parseImport, exportJson, download, today } from './pgn.js';
 import { icon } from './icons.js';
 import { confirmDialog } from './dialog.js';
-import { playerHtml, kindOfName } from './avatar.js';
+import { playerHtml, kindOfName, seats } from './avatar.js';
 import { esc } from './util.js';
 
-const side = (name, user) => playerHtml({ name: name || '?', user: user || null, kind: kindOfName(name) });
+const side = (name, user) => ({ name: name || '?', user: user || null, kind: kindOfName(name) });
+/** "White vs Black" of a saved game; an online game with one account on both sides shows by name only (seats()). */
+function vs(g) {
+  let p = { w: side(g.white, g.whiteUser), b: side(g.black, g.blackUser) };
+  if (g.mode === 'net') p = seats(p.w, p.b);
+  return `${playerHtml(p.w)} <span class="muted">vs</span> ${playerHtml(p.b)}`;
+}
 const RESULT_TEXT = { '1-0': '1–0', '0-1': '0–1', '1/2-1/2': '½–½', '*': 'in progress' };
 
 /**
@@ -42,7 +48,7 @@ export function initLibrary({ onReplay, onDeleted, currentId, beforeOpen }) {
           const resultTip = open ? ' title="Never finished. Resume it from the main menu, or Replay to the last move and continue."' : '';
           return `<div class="game-row${g.id === cur ? ' current' : ''}" data-i="${i}">
             <div class="game-info">
-              <div class="game-players">${side(g.white, g.whiteUser)} <span class="muted">vs</span> ${side(g.black, g.blackUser)}
+              <div class="game-players">${vs(g)}
                 <span class="badge r${esc(g.result).replace(/[^0-9a-z]/gi, '')}"${resultTip}>${resultText}</span>
                 ${g.assisted ? '<span class="badge" title="Stockfish analysis was used">hints</span>' : ''}
                 ${g.id === cur ? '<span class="badge">current</span>' : ''}</div>

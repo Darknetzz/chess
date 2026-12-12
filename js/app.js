@@ -19,7 +19,7 @@ import { enhanceSelect } from './preview-select.js';
 import { initProfile } from './profile.js';
 import { initAccountEdit } from './account-edit.js';
 import { initMenu } from './menu.js';
-import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
+import { avatarHtml, playerHtml, kindOfName, seats } from './avatar.js';
 import { esc, endText, ratedText, USERNAME_RE } from './util.js';
 import { initFairPlay, fairUpdate, fairMark } from './fairplay.js';
 
@@ -183,16 +183,11 @@ function players() {
   return state.humanColor === 'w' ? { w: me, b: bot } : { w: bot, b: me };
 }
 
-/**
- * players() for display. One account on both sides (an agent playing both seats, or itself) says nothing about who
- * each seat is, and its display names need not match the account: show those seats by name, without its picture or profile.
- */
+/** players() as shown: in an online game (live or replayed), one account on both sides shows by name only (seats()). */
 function shownPlayers() {
   const who = players();
-  if (!remote && !state.replay) return who;
-  const { w, b } = who;
-  if (!w.user || !b.user || w.user.toLowerCase() !== b.user.toLowerCase()) return who;
-  return { w: { ...w, user: null }, b: { ...b, user: null } };
+  const net = state.replay ? state.replay.rec.mode === 'net' : !!remote;
+  return net ? seats(who.w, who.b) : who;
 }
 
 /** Names and accounts of the live game's players, as saved-game fields. */
@@ -734,7 +729,7 @@ const GAME_OVER = {
 function showGameOver({ kind, reason }) {
   const [ico, title] = GAME_OVER[kind];
   $('#go-title').html(`${icon(ico)}${title}`);
-  const { w, b } = players();
+  const { w, b } = shownPlayers();
   $('#go-players').html(`${playerHtml(w, 'lg')}<span class="muted">vs</span>${playerHtml(b, 'lg')}`);
   $('#go-reason').text(reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : '');
   const dlg = $('#gameover-modal').toggleClass('lost', kind === 'lost')[0];

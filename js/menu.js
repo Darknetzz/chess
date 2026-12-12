@@ -3,7 +3,7 @@
 /* global $ */
 import { api } from './api.js';
 import { botApi, netStore, gameLink } from './botgame.js';
-import { avatarHtml, playerHtml, kindOfName } from './avatar.js';
+import { avatarHtml, playerHtml, kindOfName, seats } from './avatar.js';
 import { esc, endText, ratedText } from './util.js';
 import { setButton } from './icons.js';
 
@@ -16,7 +16,10 @@ const LADDERS = [
 const REFRESH_MS = 20_000;
 
 const pname = (p, side) => ({ name: p.name || p.user || (side === 'white' ? 'White' : 'Black'), user: p.user, bot: !!p.bot, kind: p.engine ? 'engine' : p.name === 'Bot' ? 'bot' : null });
-const vs = (g) => `${playerHtml(pname(g.players.white, 'white'))} <span class="muted">vs</span> ${playerHtml(pname(g.players.black, 'black'))}`;
+const vs = (g) => {
+  const { w, b } = seats(pname(g.players.white, 'white'), pname(g.players.black, 'black'));
+  return `${playerHtml(w)} <span class="muted">vs</span> ${playerHtml(b)}`;
+};
 const tc = (g) => (g.clock ? `${+(g.clock.initial_ms / 60000).toFixed(2)}+${+(g.clock.increment_ms / 1000).toFixed(1)}` : `${Math.round(g.move_time_ms / 1000)}s/move`);
 const moveNo = (ply) => (ply ? `move ${Math.ceil(ply / 2)}` : 'not started');
 
