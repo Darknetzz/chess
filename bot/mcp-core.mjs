@@ -342,7 +342,7 @@ function lookupsText(ls) {
   if (!ls?.length) return '\nEngine lookups: none (no analyze_position call on a position of this game while it was played).';
   const rows = ls.map((l) => {
     const who = l.user ? `@${l.user}${l.own ? ' (plays that side)' : ''}` : `no account (${l.ip || '?'})`;
-    const then = l.played == null ? 'not played yet' : `played ${l.played}${l.followed ? ' = engine choice' : ''}`;
+    const then = l.taken_back ? 'position later taken back' : l.played == null ? 'not played yet' : `played ${l.played}${l.followed ? ' = engine choice' : ''}`;
     return `  ply ${l.ply}, ${l.side} to move, ${new Date(l.at).toISOString()}: by ${who}; engine best ${l.best ?? '-'}, ${then}`;
   });
   return `\nEngine lookups (analyze_position on the live position): ${ls.length}, ${ls.filter((l) => l.followed).length} followed\n${rows.join('\n')}`;

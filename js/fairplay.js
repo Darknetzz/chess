@@ -144,9 +144,11 @@ function sideHtml(s, side) {
     if (t) rows.push(stat('Spread', t.cv == null ? '—' : t.cv.toFixed(2), spreadCls(t), 'Variation of think times: very even times (low spread) can point to an engine'));
     const lk = sideLookups(side);
     const followed = lk.filter((l) => l.followed).length;
-    rows.push(stat('Engine lookups', lk.length ? `${lk.length}× <span class="muted">· ${followed} played</span>` : '0', lk.length ? 'bad' : 'ok',
+    // Red when the side itself (or someone without an account) asked; amber when another account looked at the game.
+    const lkCls = !lk.length ? 'ok' : lk.some((l) => l.own || !l.user) ? 'bad' : 'warn';
+    rows.push(stat('Engine lookups', lk.length ? `${lk.length}× <span class="muted">· ${followed} played</span>` : '0', lkCls,
       lk.length
-        ? lk.map((l) => `Ply ${l.ply + 1}: asked by ${lookupWho(l)}, engine ${l.best || '?'}, ${l.played == null ? 'not played yet' : `played ${l.played}`}`).join('\n')
+        ? lk.map((l) => `Ply ${l.ply + 1}: asked by ${lookupWho(l)}, engine ${l.best || '?'}, ${l.taken_back ? 'position later taken back' : l.played == null ? 'not played yet' : `played ${l.played}`}`).join('\n')
         : 'Server Stockfish (MCP analyze_position) asked about this side’s position while it was to move'));
     rows.push(stat('Left the tab', `${f.blurs}×${f.away_ms ? ` <span class="muted">· ${secs(f.away_ms)} away</span>` : ''}`, tabCls(f), 'Times this side left the tab while on move, and for how long'));
   }
@@ -246,7 +248,7 @@ export function fairMark(ply) {
   const ms = lv.times[ply - lv.start_ply - 1];
   const side = moverOf(lastServer, ply) === 'w' ? 'white' : 'black';
   const m = report(side)?.moves?.find((x) => x.ply === ply);
-  const lk = (data.lookups || []).filter((l) => l.ply === ply - 1);
+  const lk = (data.lookups || []).filter((l) => l.ply === ply - 1 && !l.taken_back);
   const cls = (m ? (m.rank === 1 ? ' fp-r1' : m.rank ? ' fp-r23' : ' fp-r0') : '') + (lk.length ? ' fp-lk' : '');
   const title = [lk.length && `Engine lookup before this move by ${lk.map(lookupWho).join(', ')} (engine: ${lk.map((l) => l.best || '?').join(', ')})`,
     ms != null && `Think time ${secs(ms)}`, m && (m.rank ? `engine choice #${m.rank}` : 'not in the engine’s top 3'), m && `lost ${m.loss} cp`].filter(Boolean).join(', ');

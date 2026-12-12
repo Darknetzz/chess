@@ -270,6 +270,15 @@ if (db.prepare('PRAGMA user_version').get().user_version < 18) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 19) {
+  // pos: the looked-up position (posKey), to tell later whether the game still went through it (takebacks).
+  db.exec(`
+    BEGIN;
+    ALTER TABLE engine_lookups ADD COLUMN pos TEXT;
+    PRAGMA user_version = 19;
+    COMMIT;
+  `);
+}
 // Accounts that keep their games out of the public feeds (live games, recent results): Settings → API keys & account.
 db.exec('CREATE TABLE IF NOT EXISTS feed_hidden (user TEXT PRIMARY KEY COLLATE NOCASE)');
 const feedHidden = new Set(db.prepare('SELECT user FROM feed_hidden').all().map((r) => r.user.toLowerCase()));
@@ -1731,8 +1740,8 @@ const qac = {
   get: db.prepare('SELECT * FROM anticheat WHERE game_id = ? ORDER BY side DESC'),
   one: db.prepare('SELECT * FROM anticheat WHERE game_id = ? AND side = ?'),
   review: db.prepare('UPDATE anticheat SET review = ?, reviewer = ?, note = ?, updated_at = ? WHERE game_id = ? AND side = ?'),
-  lookup: db.prepare('INSERT INTO engine_lookups (game_id, ply, side, user, ip, best, ts) VALUES (?, ?, ?, ?, ?, ?, ?)'),
-  lookups: db.prepare('SELECT ply, side, user, ip, best, ts FROM engine_lookups WHERE game_id = ? ORDER BY id'),
+  lookup: db.prepare('INSERT INTO engine_lookups (game_id, ply, side, user, ip, best, ts, pos) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+  lookups: db.prepare('SELECT ply, side, user, ip, best, ts, pos FROM engine_lookups WHERE game_id = ? ORDER BY id'),
   lookupCount: db.prepare('SELECT COUNT(*) AS n FROM engine_lookups WHERE game_id = ? AND side = ?'),
   player: db.prepare(`SELECT COUNT(*) AS games, SUM(status = 'done') AS scored, AVG(CASE WHEN status = 'done' THEN score END) AS avg_score,
     MAX(score) AS max_score, SUM(flagged) AS flagged, SUM(review = 'confirmed') AS confirmed, SUM(review = 'cleared') AS cleared,
@@ -1933,40 +1942,63 @@ function reportFocus(g, body) {
   return state(g);
 }
 
-/** Position key for matching: placement, side to move, castling, en passant (no move counters). */
-const posKey = (fen) => fen.split(' ').slice(0, 4).join(' ');
+/**
+ * Position key for matching: placement and side to move only, so a FEN with other castling rights, en passant square or
+ * move counters (which barely change the engine's answer) still matches.
+ */
+const posKey = (fen) => fen.split(' ').slice(0, 2).join(' ');
+const START_KEY = posKey(DEFAULT_POSITION);
 
-/** Ongoing games whose current position is this FEN: [{ g, ply, side }]. Called when analyze_position starts. */
+/**
+ * Ongoing games whose current position is this FEN: [{ g, ply, side, pos }]. Called when analyze_position starts.
+ * The standard start position is left out: it would match every game nobody has moved in yet.
+ */
 function liveMatches(fen) {
-  const key = posKey(fen);
+  const pos = posKey(fen);
   const out = [];
+  if (pos === START_KEY) return out;
   for (const g of live.values()) {
-    if (g.row.status === 'ongoing' && posKey(g.chess.fen()) === key) out.push({ g, ply: g.chess.history().length, side: g.chess.turn() });
+    if (g.row.status === 'ongoing' && posKey(g.chess.fen()) === pos) out.push({ g, ply: g.chess.history().length, side: g.chess.turn(), pos });
   }
   return out;
 }
 
-/** Record engine lookups of live positions (best: the engine's first move, or null). */
+/** Record engine lookups of live positions (best: the engine's first move, or null). Never throws: the analysis goes on. */
 function recordLookups(matches, user, ip, best) {
   const now = Date.now();
   for (const m of matches) {
-    qac.lookup.run(m.g.row.id, m.ply, m.side, user || null, ip || null, best || null, now);
-    console.log(`fair play: engine lookup of ${m.g.row.id} ply ${m.ply} (${SIDE[m.side]} to move) by ${user || ip || 'unknown'}`);
+    try {
+      qac.lookup.run(m.g.row.id, m.ply, m.side, user || null, ip || null, best || null, now, m.pos);
+      console.log(`fair play: engine lookup of ${m.g.row.id} ply ${m.ply} (${SIDE[m.side]} to move) by ${user || ip || 'unknown'}`);
+    } catch (e) {
+      console.error(`fair play: engine lookup of ${m.g.row.id} not recorded:`, e.message);
+    }
   }
 }
 
 /**
  * Engine lookups of a game's live positions. own: the caller's account plays the side to move;
  * played: the move that side then made (null while it hasn't), followed: it was the engine's first choice.
+ * taken_back: the game no longer goes through that position (a takeback changed the moves before it), so there is no "played".
  */
 function lookupsView(row) {
+  const rows = qac.lookups.all(row.id);
+  if (!rows.length) return [];
   const moves = row.moves ? row.moves.split(' ') : [];
-  return qac.lookups.all(row.id).map((l) => {
-    const played = moves[l.ply] ?? null;
-    const plays = row[`${SIDE[l.side]}_user`];
+  // Position key after each ply, as far as the lookups need it.
+  const keys = [];
+  const chess = new Chess(row.start_fen || DEFAULT_POSITION);
+  const last = Math.min(moves.length, Math.max(...rows.map((l) => l.ply)));
+  for (let i = 0; i <= last; i++) {
+    keys.push(posKey(chess.fen()));
+    if (i < last) chess.move(fromUci(moves[i]));
+  }
+  return rows.map((l) => {
+    const gone = l.pos != null && keys[l.ply] !== l.pos;
+    const played = gone ? null : moves[l.ply] ?? null;
     return {
-      ply: l.ply, side: SIDE[l.side], user: l.user, ip: l.ip, own: same(l.user, plays), best: l.best, played,
-      followed: played != null && l.best != null ? played === l.best : null, at: l.ts,
+      ply: l.ply, side: SIDE[l.side], user: l.user, ip: l.ip, own: same(l.user, row[`${SIDE[l.side]}_user`]), best: l.best, played,
+      followed: played != null && l.best != null ? played === l.best : null, taken_back: gone, at: l.ts,
     };
   });
 }

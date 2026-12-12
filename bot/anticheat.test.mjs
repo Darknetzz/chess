@@ -263,19 +263,29 @@ test('engine lookups: analyze_position on a live position is recorded, also thro
   const c = new Chess();
   for (const m of RUY.slice(0, 9)) c.move({ from: m.slice(0, 2), to: m.slice(2, 4) });
   // The FEN gets past the live-game block, but not past the record.
-  const r = await tool('analyze_position', { fen: c.fen(), depth: 4, time_ms: 200 }, KEYS.alice);
+  // …nor does a FEN with other castling rights and move counters.
+  const fen = c.fen().split(' ').map((f, i) => [f, f, '-', '-', '0', '1'][i]).join(' ');
+  const r = await tool('analyze_position', { fen, depth: 4, time_ms: 200 }, KEYS.alice);
   assert.equal(r.isError, false, r.content[0].text);
   await tool('analyze_position', { fen: new Chess().fen(), depth: 4, time_ms: 200 }, KEYS.alice); // no live game there
   let d = (await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data;
   assert.equal(d.lookups.length, 1);
   assert.deepEqual({ ...d.lookups[0], at: 0 }, {
-    ply: 9, side: 'black', user: 'alice', ip: d.lookups[0].ip, own: false, best: r.structuredContent.lines[0].best_move, played: null, followed: null, at: 0,
+    ply: 9, side: 'black', user: 'alice', ip: d.lookups[0].ip, own: false, best: r.structuredContent.lines[0].best_move, played: null, followed: null, taken_back: false, at: 0,
   });
   await rest(`/${id}/move`, { method: 'POST', body: { token: g.black_token, move: RUY[9] } });
   d = (await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data;
   assert.equal(d.lookups[0].played, RUY[9]);
   assert.equal(d.lookups[0].followed, RUY[9] === d.lookups[0].best);
   assert.match((await tool('anticheat_game', { game_id: id }, KEYS.boss)).content[0].text, /Engine lookups \(analyze_position on the live position\): 1/);
+  // A takeback to before that position: the lookup stays on record, without a "played" move.
+  await rest(`/${id}/takeback`, { method: 'POST', body: { token: g.white_token, action: 'request' } });
+  const tb = await rest(`/${id}/takeback`, { method: 'POST', body: { token: g.black_token, action: 'accept' } });
+  assert.equal(tb.status, 200, JSON.stringify(tb.data));
+  await rest(`/${id}/move`, { method: 'POST', body: { token: g.white_token, move: 'd2d3' } });
+  await rest(`/${id}/move`, { method: 'POST', body: { token: g.black_token, move: RUY[9] } });
+  d = (await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data;
+  assert.deepEqual([d.lookups[0].taken_back, d.lookups[0].played, d.lookups[0].followed], [true, null, null]);
   await rest(`/${id}/resign`, { method: 'POST', body: { token: g.black_token } });
   const rep = (await rest(`/admin/anticheat/${id}`, { user: 'boss' })).data.sides.find((s) => s.side === 'black');
   assert.equal(rep.lookups, 1);
