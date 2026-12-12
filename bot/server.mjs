@@ -943,8 +943,8 @@ async function whoami(req, fresh = false) {
 const keyCache = new Map(); // sha256(API key) -> { user, at }
 
 /**
- * Username of the web-app account an API key ("ck_…") belongs to. Throws 401 for a key the web app rejects;
- * null when the web app can't be reached.
+ * Username of the web-app account an API key ("ck_…") belongs to. Throws 401 for a key the web app rejects,
+ * 503 auth_unavailable when the web app can't be asked (so a caller who sent a key never mistakes an outage for "no account").
  */
 async function keyUser(key) {
   if (!/^ck_[A-Za-z0-9_-]{20,100}$/.test(key)) throw err(401, 'invalid_api_key', 'Invalid API key (expected "ck_…" from Settings → API keys in the web app)');
@@ -955,16 +955,28 @@ async function keyUser(key) {
   try {
     r = await fetch(`${LIBRARY_API_URL.replace(/\/+$/, '')}/api/auth.php?a=me`, { headers: { 'X-Api-Key': key }, signal: AbortSignal.timeout(2000) });
   } catch {
-    return null;
+    throw authUnavailable();
   }
   if (r.status === 401) throw err(401, 'invalid_api_key', 'The web app does not know this API key');
-  const u = r.ok ? (await r.json().catch(() => null))?.user : null;
-  if (typeof u?.username !== 'string' || !USER_RE.test(u.username)) return null;
+  if (!r.ok) throw authUnavailable();
+  const u = (await r.json().catch(() => null))?.user;
+  if (typeof u?.username !== 'string' || !USER_RE.test(u.username)) throw authUnavailable();
   const name = noteAdmin(u);
   if (keyCache.size > 5000) keyCache.clear();
   keyCache.set(k, { user: name, at: Date.now() });
   return name;
 }
+
+const authUnavailable = () => err(503, 'auth_unavailable', 'Could not check the API key: the web app did not answer. Try again shortly');
+
+/**
+ * Account to tie to a side when the key lookup may fail: in a casual game an outage just leaves the side unbound;
+ * a ranked game needs the account (gate() would refuse the side anyway), so the 503 stands.
+ */
+const bindable = (g, lookup) => lookup.catch((e) => {
+  if (e.code === 'auth_unavailable' && !needsLogin(g.row)) return null;
+  throw e;
+});
 
 /** Account of a REST request: the "X-Api-Key" header, else the session cookie; null for guests. */
 const caller = (req) => (req.headers['x-api-key'] ? keyUser(String(req.headers['x-api-key']).trim()) : whoami(req));
@@ -2171,7 +2183,7 @@ function mcpBackend(req, signal) {
     if (side) {
       touch(g, side);
       markMcp(g);
-      if (g.row.status === 'ongoing' && !g.row[`${SIDE[side]}_user`]) bind(g, side, await bot());
+      if (g.row.status === 'ongoing' && !g.row[`${SIDE[side]}_user`]) bind(g, side, await bindable(g, bot()));
     }
     return [g, side];
   };
@@ -2648,7 +2660,7 @@ async function handle(req, res) {
   const g = needGame(id === 'by-token' ? findByToken(bearer) : id);
   // A bot playing with its account's API key: its side is tied to the bot account on first use.
   const keyBind = async (token) => {
-    if (req.headers['x-api-key'] && g.row.status === 'ongoing') bind(g, authSide(g, token), await binder(req));
+    if (req.headers['x-api-key'] && g.row.status === 'ongoing') bind(g, authSide(g, token), await bindable(g, binder(req)));
   };
   if (want === 'GET') {
     const side = bearer ? authSide(g, bearer) : null;

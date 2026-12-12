@@ -208,7 +208,7 @@ curl -s localhost:3000/api/games -H 'Content-Type: application/json' \
 |---|---|---|
 | 400 | `invalid_json`, `invalid_move_format`, `missing_token`, `invalid_action`, `invalid_move_time`, `invalid_clock`, `invalid_premoves`, `invalid_eval_bar`, `invalid_analysis`, `invalid_fair_view`, `invalid_auto_takeback`, `invalid_agent`, `invalid_name`, `invalid_since` | Malformed request |
 | 400 | `account_required` | A ranked game whose creator side can't be an account |
-| 401 | `invalid_token` | Token matches neither side |
+| 401 | `invalid_token`, `invalid_api_key` | Token matches neither side; the web app rejects the `X-Api-Key` |
 | 403 | `account_required`, `not_a_bot`, `not_host` | Ranked game: this side needs an account; an API key of a non-bot account; only the host may `switch` |
 | 404 | `not_found` | Unknown game or endpoint |
 | 405 | `method_not_allowed` | Wrong HTTP method |
@@ -216,6 +216,7 @@ curl -s localhost:3000/api/games -H 'Content-Type: application/json' \
 | 413 | `body_too_large` | Body over 64 KB |
 | 422 | `illegal_move` | Not legal in this position. Includes `legal_moves` (UCI) |
 | 429 | `rate_limited` | Too many games created from this IP. Includes `retry_after_s` |
+| 503 | `auth_unavailable` | The web app did not answer the `X-Api-Key` lookup; try again. A casual game still plays, the side just stays unbound |
 
 **Bot loop:** `GET` the state with your token to learn your side. Then repeat: if it's your turn, `POST move`; otherwise `GET wait?since=<ply>`. Answer offers in `offers` made to you. Stop when `status` is no longer `ongoing`.
 

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const KEYS = { robo: `ck_${'r'.repeat(43)}`, alice: `ck_${'a'.repeat(43)}` };
+const KEYS = { robo: `ck_${'r'.repeat(43)}`, alice: `ck_${'a'.repeat(43)}`, down: `ck_${'d'.repeat(43)}` }; // down: the web app fails to look it up
 const SIDS = { alice: 'sidalice0123456789', bob: 'sidbob00123456789', carol: 'sidcarol123456789' };
 const BOTS = new Set(['robo']);
 const MCP_TOKEN = 'test-mcp-token';
@@ -19,6 +19,7 @@ const webApp = http.createServer((req, res) => {
   const key = req.headers['x-api-key'];
   const sid = /chess_sid=([^;]+)/.exec(req.headers.cookie || '')?.[1];
   let user = null;
+  if (key === KEYS.down) return res.writeHead(500).end();
   if (key) {
     user = Object.keys(KEYS).find((u) => KEYS[u] === key) || null;
     if (!user) return res.writeHead(401, { 'Content-Type': 'application/json' }).end('{"error":"Invalid API key"}');
@@ -186,4 +187,18 @@ test("MCP: a person's API key still works (no binding, no error)", async () => {
   const b = await tool('get_board', { token: c.s.token }, 'alice');
   assert.equal(b.isError, false, b.text);
   assert.equal(b.s.players.black.user, null);
+});
+
+test('a key the web app cannot look up is a 503 auth_unavailable, not account_required; casual games still play', async () => {
+  const rest503 = await rest('', { method: 'POST', body: { me: 'white', rated: true }, key: 'down' });
+  assert.deepEqual([rest503.status, rest503.data.error], [503, 'auth_unavailable']);
+  const mcp = await tool('create_game', { human_side: 'white', rated: true }, 'down');
+  assert.equal(mcp.isError, true);
+  assert.match(mcp.text, /auth_unavailable/);
+
+  const { data: g } = await rest('', { method: 'POST', body: { me: 'white' } });
+  await play(g.game_id, { w: g.white_token }, ['e2e4']);
+  const moved = await tool('make_move', { token: g.black_token, move: 'e7e5' }, 'down');
+  assert.equal(moved.isError, false, moved.text);
+  await play(g.game_id, { w: g.white_token, b: g.black_token }, ['g1f3', 'b8c6'], { b: { key: 'down' } });
 });
