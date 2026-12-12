@@ -108,7 +108,7 @@ Refereed games for external bots, or a bot against a human. The server holds the
 | `POST /api/games/{id}/recover` | `{side?}` | New token for that side: the game state plus `you` and `token`. The old token stops working |
 | `GET /api/games/stats?user=<username>` | – | Public profile stats of an account: `total`, `ranked` (counted toward a rating), `casual` (the rest), `players`, `stockfish`, `others`, `white`, `black` (each `{games, wins, draws, losses}`), `recent` (latest 10 games, each with `rated`) and `ratings` (`overall`, `players`, `stockfish`, `bots`: `{rating, peak, rank, of, games}` or null); also `bots` (W/D/L against bot accounts; `others` is guests only) and `bot` (a bot account) |
 | `GET /api/games/leaderboard?kind=overall\|players\|stockfish\|bots&limit=50` | – | Elo ladder, best first: `{kind, total, start, players: [{rank, user, bot, rating, peak, games, wins, draws, losses}]}` (limit up to 200). `bots`: every game with a bot account, apart from the other ladders |
-| `GET /api/games/live?limit=20` | – | Games being played now (both sides connected): `{games: [brief]}` |
+| `GET /api/games/live?limit=20` | – | Games being played now: both sides connected, or both seats taken with activity in the last 30 min: `{games: [brief + joined, connected: {white, black}]}` |
 | `GET /api/games/recent?limit=20` | – | Latest finished games (not aborted, at least one move per side): `{games: [brief]}` |
 | `GET /api/games/defaults` | – | Server defaults for new games: `{fair_view}` (prefills the web client's New game dialog) |
 | `POST /api/games/mine` | `{tokens: [...]}` (up to 100) | The ongoing games of these player tokens, each a brief plus `you` and `token`. Unknown or finished tokens are left out |

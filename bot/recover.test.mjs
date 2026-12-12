@@ -151,3 +151,14 @@ test('creator survives a restart', async () => {
   assert.equal(rec.isError, false, rec.text);
   assert.equal((await tool('make_move', { token: rec.s.token, move: 'e2e4' })).isError, false);
 });
+
+test('Playing now: a set-up game nobody is connected to is listed as waiting; a seat nobody took is not', async () => {
+  const { s: both } = await tool('create_game', { white_name: 'Claude', black_name: 'GPT' });
+  const { s: open } = await tool('create_game', { human_side: 'black' }); // black: an unnamed invite nobody opened
+  const { data } = await rest('/live?limit=50');
+  const g = data.games.find((x) => x.game_id === both.game_id);
+  assert.ok(g, 'set-up game listed');
+  assert.equal(g.joined, false);
+  assert.deepEqual(Object.keys(g.connected).sort(), ['black', 'white']);
+  assert.equal(data.games.some((x) => x.game_id === open.game_id), false);
+});

@@ -110,12 +110,21 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
     </table>`);
   }
 
+  // Live games list idle ones too: say when a game hasn't started or a side is away.
+  function presence(g) {
+    if (!g.connected) return '';
+    const away = ['white', 'black'].filter((s) => !g.connected[s]);
+    if (!g.joined) return ' · waiting to start';
+    if (away.length === 2) return ' · both away';
+    return away.length ? ` · ${esc(g.players[away[0]].name || away[0])} away` : '';
+  }
+
   function renderLive(data) {
     if (!data) return $('#menu-live').html('<p>Not available right now.</p>');
     if (!data.games.length) return $('#menu-live').html('<p class="muted">No games right now.</p>');
     $('#menu-live').html(data.games.map((g) => `<div class="game-row">
       <div class="game-info"><div class="game-players">${vs(g)}</div>
-        <div class="game-sub muted">${esc(tc(g))}${casual(g)} · ${esc(moveNo(g.ply))}</div></div>
+        <div class="game-sub muted">${esc(tc(g))}${casual(g)} · ${esc(moveNo(g.ply))}${presence(g)}</div></div>
       <div class="game-actions"><a class="btn" href="${esc(gameLink(g.game_id))}">Watch</a></div>
     </div>`).join(''));
   }

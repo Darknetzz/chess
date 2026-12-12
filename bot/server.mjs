@@ -43,6 +43,7 @@ const SIDE = { w: 'white', b: 'black' };
 const SIDE_CODE = { white: 'w', black: 'b' };
 const NAME_MAX = 40;
 const PRESENCE_MS = 40_000; // a side counts as connected while it has an open /wait or made a request this recently
+const LIVE_IDLE_MS = 1_800_000; // Playing now keeps a game with both seats taken this long after its last activity, even with nobody connected
 
 // ---------- storage ----------
 mkdirSync(DATA_DIR, { recursive: true });
@@ -1305,15 +1306,24 @@ function brief(row, chess = null) {
   };
 }
 
-/** Games being played right now: both sides connected, newest activity first. */
+/** A side has a player: named, bound to an account, Stockfish, or seen on the server. */
+const seated = (g, c) => !!(g.row[`${SIDE[c]}_name`] || g.row[`${SIDE[c]}_user`] || g.row.engine_side === c || g.seen[c]);
+const lastActive = (g) => Math.max(g.row.last_move_at || 0, g.row.joined_at || 0, g.row.created_at || 0, g.seen.w, g.seen.b);
+
+/**
+ * Games being played right now, newest activity first: both sides connected, or both seats taken and some
+ * activity in the last LIVE_IDLE_MS (e.g. agents that set up a game and wait). Each carries who is connected.
+ */
 function liveGames(limit) {
   const n = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 20));
+  const now = Date.now();
   return {
     games: [...live.values()]
-      .filter((g) => g.row.status === 'ongoing' && g.row.joined_at != null && connected(g, 'w') && connected(g, 'b') && inFeed(g.row))
-      .sort((a, b) => (b.row.last_move_at || b.row.joined_at) - (a.row.last_move_at || a.row.joined_at))
+      .filter((g) => g.row.status === 'ongoing' && inFeed(g.row) && ((connected(g, 'w') && connected(g, 'b'))
+        || (seated(g, 'w') && seated(g, 'b') && now - lastActive(g) < LIVE_IDLE_MS)))
+      .sort((a, b) => lastActive(b) - lastActive(a))
       .slice(0, n)
-      .map((g) => brief(g.row, g.chess)),
+      .map((g) => ({ ...brief(g.row, g.chess), joined: g.row.joined_at != null, connected: { white: connected(g, 'w'), black: connected(g, 'b') } })),
   };
 }
 
