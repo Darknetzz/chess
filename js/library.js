@@ -6,6 +6,8 @@ import { icon } from './icons.js';
 import { confirmDialog } from './dialog.js';
 import { playerHtml, kindOfName, seats } from './avatar.js';
 import { esc } from './util.js';
+import { api } from './api.js';
+import { gameTable } from './gametable.js';
 
 const side = (name, user) => ({ name: name || '?', user: user || null, kind: kindOfName(name) });
 /** "White vs Black" of a saved game; an online game with one account on both sides shows by name only (seats()). */
@@ -29,24 +31,43 @@ export function initLibrary({ onReplay, onDeleted, currentId, beforeOpen }) {
 
   const msg = (text) => $('#games-msg').text(text);
 
-  function render() {
-    $('#games-where').text(store.remote() ? '(account)' : '(this browser)');
-    if (!games.length) {
-      $('#games-list').html('<p class="muted">No saved games yet. Games are saved automatically as you play.</p>');
-      return;
-    }
-    const cur = currentId();
-    $('#games-list').html(
-      games
-        .map((g, i) => {
-          const date = g.createdAt ? new Date(g.createdAt * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
-          const n = Math.ceil(g.moves.length / 2);
-          const sub = [g.title, g.termination, `${n} move${n === 1 ? '' : 's'}`].filter(Boolean).map(esc).join(' · ');
-          // A saved game without a result is only "in progress" while it is on the board; the rest were left unfinished.
-          const open = g.result === '*' && g.id !== cur;
-          const resultText = open ? 'unfinished' : RESULT_TEXT[g.result] || esc(g.result);
-          const resultTip = open ? ' title="Never finished. Resume it from the main menu, or Replay to the last move and continue."' : '';
-          return `<div class="game-row${g.id === cur ? ' current' : ''}" data-i="${i}">
+  /** The logged-in account's side in a saved game ('w' / 'b'), or null. */
+  const mySide = (g) => {
+    const me = api.user?.username.toLowerCase();
+    if (!me) return null;
+    // Account first; imported or local games may carry only the name.
+    const is = (user, name) => (user || name || '').toLowerCase() === me;
+    return is(g.whiteUser, g.white) ? 'w' : is(g.blackUser, g.black) ? 'b' : null;
+  };
+  const outcome = (g) => {
+    const s = mySide(g);
+    if (!s || !['1-0', '0-1'].includes(g.result)) return null;
+    return (g.result === '1-0') === (s === 'w') ? 'won' : 'lost';
+  };
+  const list = gameTable('#games-list', {
+    paging: 25,
+    empty: 'No saved games yet. Games are saved automatically as you play.',
+    filters: [
+      ['', 'All games', null],
+      ['open', 'In progress', (g) => g.result === '*'],
+      ['won', 'Won', (g) => outcome(g) === 'won'],
+      ['lost', 'Lost', (g) => outcome(g) === 'lost'],
+      ['drawn', 'Drawn', (g) => g.result === '1/2-1/2'],
+      ['net', 'Online', (g) => g.mode === 'net'],
+      ['local', 'Local', (g) => g.mode !== 'net'],
+    ],
+    search: (g) => [g.white, g.black, g.whiteUser, g.blackUser, g.id].filter(Boolean).join(' '),
+    row: (g) => {
+      const cur = currentId();
+      const date = g.createdAt ? new Date(g.createdAt * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+      const n = Math.ceil(g.moves.length / 2);
+      const sub = [g.title, g.termination, `${n} move${n === 1 ? '' : 's'}`].filter(Boolean).map(esc).join(' · ');
+      // A saved game without a result is only "in progress" while it is on the board; the rest were left unfinished.
+      const open = g.result === '*' && g.id !== cur;
+      const resultText = open ? 'unfinished' : RESULT_TEXT[g.result] || esc(g.result);
+      const resultTip = open ? ' title="Never finished. Resume it from the main menu, or Replay to the last move and continue."' : '';
+      const cls = g.id === cur ? ' current' : open ? ' open' : '';
+      return `<div class="game-row${cls}">
             <div class="game-info">
               <div class="game-players">${vs(g)}
                 <span class="badge r${esc(g.result).replace(/[^0-9a-z]/gi, '')}"${resultTip}>${resultText}</span>
@@ -60,9 +81,15 @@ export function initLibrary({ onReplay, onDeleted, currentId, beforeOpen }) {
               <button type="button" data-act="delete" title="Delete" aria-label="Delete">${icon('trash-2')}</button>
             </div>
           </div>`;
-        })
-        .join(''),
-    );
+    },
+  });
+
+  function render() {
+    $('#games-where').text(store.remote() ? '(account)' : '(this browser)');
+    // The game on the board first, then other unfinished ones, then the rest in saved order.
+    const cur = currentId();
+    const rank = (g) => (g.id === cur ? 0 : g.result === '*' ? 1 : 2);
+    list.update(games.map((g, i) => [g, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([g]) => g));
   }
 
   async function refresh() {
@@ -78,7 +105,7 @@ export function initLibrary({ onReplay, onDeleted, currentId, beforeOpen }) {
   }
 
   $('#games-list').on('click', 'button[data-act]', async (e) => {
-    const g = games[Number($(e.currentTarget).closest('.game-row').data('i'))];
+    const g = list.record(e.currentTarget);
     if (!g) return;
     const act = e.currentTarget.dataset.act;
     if (act === 'replay') {

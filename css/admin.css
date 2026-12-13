@@ -53,20 +53,6 @@ tr.voided td:last-child { opacity: 1; }
 
 a.btn-like { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--btn); color: inherit; text-decoration: none; }
 
-/* DataTables in the app's colours (light and dark). */
-.dt-container { color: var(--text); font-size: 14px; }
-.dt-container .dt-input, .dt-container select.dt-input { width: auto; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
-.dt-container .dt-paging .dt-paging-button { color: var(--text) !important; border-radius: 6px; }
-.dt-container .dt-paging .dt-paging-button.current, .dt-container .dt-paging .dt-paging-button:hover:not(.disabled) { background: var(--btn-hover) !important; border-color: var(--border) !important; color: var(--text) !important; }
-.dt-container .dt-paging .dt-paging-button.disabled { color: var(--muted) !important; }
-table.dataTable > thead > tr > th, table.dataTable > thead > tr > td { border-bottom-color: var(--border); }
-table.dataTable > tbody > tr > td { border-top-color: var(--border); vertical-align: middle; }
-table.dataTable > tbody > tr { background: transparent; }
-table.dataTable.display > tbody > tr:hover > * { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--text) 5%, transparent) !important; }
-table.dataTable.display > tbody > tr:nth-child(odd) > * { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--text) 3%, transparent); }
-div.dt-processing > div:last-child > div { background: var(--accent); }
-div.dt-container div.dt-processing { background: var(--panel); border: 1px solid var(--border); color: var(--text); }
-
 .badge.bad { background: color-mix(in srgb, #c62828 20%, transparent); color: #c62828; }
 table.settings-table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
 table.settings-table td { overflow-wrap: anywhere; }

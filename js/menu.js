@@ -6,6 +6,7 @@ import { botApi, netStore, gameLink } from './botgame.js';
 import { avatarHtml, playerHtml, kindOfName, seats } from './avatar.js';
 import { esc, endText, ratedText } from './util.js';
 import { setButton } from './icons.js';
+import { gameTable } from './gametable.js';
 
 const LADDERS = [
   ['overall', 'Overall'],
@@ -43,7 +44,6 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
   let ladder = 'overall';
   let timer = null;
   let seq = 0; // drops answers of an older refresh
-  let locals = []; // unfinished local games on display
 
   const isOpen = () => !$menu.prop('hidden');
 
@@ -75,24 +75,44 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
     return t === 'Ranked' ? '' : ` · ${esc(t)}`;
   };
 
-  function renderMine(games, local) {
-    games = games || [];
-    locals = local || [];
-    $('#menu-mine-box').prop('hidden', !games.length && !locals.length);
-    const side = (name, user) => playerHtml({ name: name || '?', user: user || null, kind: kindOfName(name) });
-    const localRows = locals.map((g, i) => `<div class="game-row">
+  const side = (name, user) => playerHtml({ name: name || '?', user: user || null, kind: kindOfName(name) });
+  const names = (g) => ['white', 'black'].map((k) => [g.players[k].name, g.players[k].user]).flat().filter(Boolean).join(' ');
+  const yourMove = (r) => r.net && r.g.turn === r.g.you;
+
+  // Your games: online games (yours to move first) then unfinished local ones, as { net, g }.
+  const mine = gameTable('#menu-mine', {
+    empty: 'No games.',
+    filters: [
+      ['', 'All', null],
+      ['turn', 'Your move', yourMove],
+      ['net', 'Online', (r) => r.net],
+      ['local', 'Local', (r) => !r.net],
+    ],
+    search: (r) => (r.net ? names(r.g) : [r.g.white, r.g.black, r.g.whiteUser, r.g.blackUser].filter(Boolean).join(' ')),
+    row: (r) => {
+      const g = r.g;
+      if (!r.net) {
+        return `<div class="game-row">
         <div class="game-info"><div class="game-players">${side(g.white, g.whiteUser)} <span class="muted">vs</span> ${side(g.black, g.blackUser)}</div>
           <div class="game-sub muted">${g.mode === 'free' ? 'Analysis board' : 'Local game'} · ${esc(moveNo(g.moves.length))} · ${esc(ago((g.updatedAt || g.createdAt) * 1000))}</div></div>
-        <div class="game-actions"><button type="button" data-resume="${i}">Resume</button></div>
-      </div>`);
-    $('#menu-mine').html(games.map((g) => {
-      const turn = g.turn === g.you;
-      return `<div class="game-row">
+        <div class="game-actions"><button type="button" data-resume>Resume</button></div>
+      </div>`;
+      }
+      const turn = yourMove(r);
+      return `<div class="game-row${turn ? ' current' : ''}">
         <div class="game-info"><div class="game-players">${vs(g)}${turn ? '<span class="badge o-win">Your move</span>' : ''}</div>
           <div class="game-sub muted">You play ${esc(g.you)} · ${esc(tc(g))}${casual(g)} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
         <div class="game-actions"><a class="btn" href="?game=${encodeURIComponent(g.game_id)}">Resume</a></div>
       </div>`;
-    }).concat(localRows).join(''));
+    },
+  });
+
+  function renderMine(games, local) {
+    games = games || [];
+    local = local || [];
+    $('#menu-mine-box').prop('hidden', !games.length && !local.length);
+    const net = games.map((g) => ({ net: true, g }));
+    mine.update([...net.filter(yourMove), ...net.filter((r) => !yourMove(r)), ...local.map((g) => ({ net: false, g }))]);
   }
 
   function renderBoard(data) {
@@ -119,32 +139,53 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
     return away.length ? ` · ${esc(g.players[away[0]].name || away[0])} away` : '';
   }
 
-  function renderLive(data) {
-    if (!data) return $('#menu-live').html('<p>Not available right now.</p>');
-    if (!data.games.length) return $('#menu-live').html('<p class="muted">No games right now.</p>');
-    $('#menu-live').html(data.games.map((g) => `<div class="game-row">
+  const live = gameTable('#menu-live', {
+    empty: 'No games right now.',
+    search: names,
+    row: (g) => `<div class="game-row">
       <div class="game-info"><div class="game-players">${vs(g)}</div>
         <div class="game-sub muted">${esc(tc(g))}${casual(g)} · ${esc(moveNo(g.ply))}${presence(g)}</div></div>
       <div class="game-actions"><a class="btn" href="${esc(gameLink(g.game_id))}">Watch</a></div>
-    </div>`).join(''));
+    </div>`,
+  });
+
+  function renderLive(data) {
+    live.update(data?.games || [], data ? undefined : 'Not available right now.');
   }
 
-  function renderRecent(data) {
-    if (!data) return $('#menu-recent').html('<p>Not available right now.</p>');
-    if (!data.games.length) return $('#menu-recent').html('<p class="muted">No finished games yet.</p>');
+  // The logged-in player's side in a finished game, and whether they won it.
+  const meIn = (g) => {
     const me = api.user?.username.toLowerCase();
-    $('#menu-recent').html(data.games.map((g) => {
+    return me ? ['white', 'black'].find((k) => g.players[k].user?.toLowerCase() === me) || null : null;
+  };
+  const winner = (g) => (g.result === '1-0' ? 'white' : g.result === '0-1' ? 'black' : null);
+  const recent = gameTable('#menu-recent', {
+    empty: 'No finished games yet.',
+    filters: [
+      ['', 'All', null],
+      ['mine', 'My games', (g) => !!meIn(g)],
+      ['won', 'Won', (g) => !!meIn(g) && winner(g) === meIn(g)],
+      ['lost', 'Lost', (g) => !!meIn(g) && !!winner(g) && winner(g) !== meIn(g)],
+      ['draw', 'Draws', (g) => g.result === '1/2-1/2'],
+      ['bots', 'Bot games', (g) => !!(g.players.white.bot || g.players.black.bot)],
+    ],
+    search: names,
+    row: (g) => {
       const res = g.result === '1-0' ? '1–0' : g.result === '0-1' ? '0–1' : g.result === '1/2-1/2' ? '½–½' : '*';
       // Tint the row as a win or loss for the logged-in player; others' games and draws stay plain.
-      const mine = me && (['white', 'black'].find((s) => g.players[s].user?.toLowerCase() === me));
-      const won = mine && (g.result === '1-0' ? 'white' : g.result === '0-1' ? 'black' : null);
+      const mine = meIn(g);
+      const won = mine && winner(g);
       const cls = !mine || !won ? '' : won === mine ? ' won' : ' lost';
       return `<div class="game-row${cls}">
         <div class="game-info"><div class="game-players">${vs(g)}<span class="badge r${esc(g.result.replace(/\D/g, ''))}">${res}</span></div>
           <div class="game-sub muted">${esc(endText(g.status, g.reason))}${casual(g)} · ${esc(moveNo(g.ply))} · ${esc(ago(g.last_move_at || g.created_at))}</div></div>
         <div class="game-actions"><a class="btn" href="${esc(gameLink(g.game_id))}">View</a></div>
       </div>`;
-    }).join(''));
+    },
+  });
+
+  function renderRecent(data) {
+    recent.update(data?.games || [], data ? undefined : 'Not available right now.');
   }
 
   async function loadBoard() {
@@ -164,7 +205,7 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
       tokens.length ? botApi.mine(tokens).catch(() => null) : Promise.resolve(null),
       unfinished().catch(() => []),
       botApi.live().catch(() => null),
-      botApi.recent().catch(() => null),
+      botApi.recent(50).catch(() => null),
       loadBoard(),
     ]);
     if (!isOpen()) return;
@@ -205,10 +246,10 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
   $('#menu-new').on('click', () => (close(), onNewGame()));
   $('#menu-games').on('click', () => onLibrary());
   $('#menu-mine').on('click', 'button[data-resume]', (e) => {
-    const rec = locals[Number(e.currentTarget.dataset.resume)];
-    if (!rec) return;
+    const r = mine.record(e.currentTarget);
+    if (!r || r.net) return;
     close();
-    onResume(rec);
+    onResume(r.g);
   });
   $('#menu-settings').on('click', () => onSettings());
   $menu.on('click', '.menu-login', () => onLogin());

@@ -6,7 +6,10 @@
   <title>Chess</title>
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="img/logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=2">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/datatables.net-dt@3.1.8/css/dataTables.dataTables.min.css"
+        integrity="sha384-IkYzSBi8dm4Cg6IWFobByqhtleZ+PI1q8HYZXz9QgfRw+9LiJ3uVKcGDIWZFa+0k"
+        crossorigin="anonymous">
+  <link rel="stylesheet" href="css/style.css?v=3">
   <script>
     // Apply a forced light/dark theme before first paint so the loader doesn't flash the wrong colours.
     try {
@@ -19,7 +22,10 @@
   <script src="https://cdn.jsdelivr.net/npm/jquery@4.0.0/dist/jquery.min.js"
           integrity="sha384-fgGyf7Mo7DURSOMnOy7ed+dkq5Job205Gnzu6QIg0BOHKaqt4D76Dt8VlDCzcMHV"
           crossorigin="anonymous"></script>
-  <script type="module" src="js/app.js?v=2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/datatables.net@3.1.8/js/dataTables.min.js"
+          integrity="sha384-db9oumPM423EegB6BjeUhpz9Z4frvJn1awTYn6d+g4tWBZR2yCZJapTLThWOLHCd"
+          crossorigin="anonymous"></script>
+  <script type="module" src="js/app.js?v=3"></script>
 </head>
 <body>
   <div id="loader" class="loader" role="status" aria-label="Loading">
@@ -188,11 +194,11 @@
           </div>
           <div class="home-card" id="menu-mine-box" hidden>
             <h2><i data-icon="swords"></i>Your games</h2>
-            <div class="games-list" id="menu-mine"></div>
+            <table class="game-table" id="menu-mine"></table>
           </div>
           <div class="home-card">
             <h2><i data-icon="eye"></i>Playing now</h2>
-            <div class="games-list" id="menu-live"></div>
+            <table class="game-table" id="menu-live"></table>
           </div>
         </div>
         <div class="home-col">
@@ -209,7 +215,7 @@
           </div>
           <div class="home-card">
             <h2><i data-icon="history"></i>Latest results</h2>
-            <div class="games-list" id="menu-recent"></div>
+            <table class="game-table" id="menu-recent"></table>
           </div>
         </div>
       </div>
@@ -438,7 +444,7 @@
       </div>
     </div>
     <p id="games-msg" class="modal-error"></p>
-    <div class="games-list" id="games-list"></div>
+    <table class="game-table" id="games-list"></table>
     <div class="buttons one">
       <button type="button" id="games-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
     </div>
