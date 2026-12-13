@@ -2399,6 +2399,18 @@ const ADMIN_STATUS = {
   voided: 'voided = 1',
   rated: "rated = 1 AND analysis = 0 AND eval_bar = 0 AND voided = 0 AND status NOT IN ('ongoing', 'aborted')",
 };
+// Same rule as the "rated" badge on the admin page: a rated game without engine help or a custom start position.
+const ADMIN_RATED = 'rated = 1 AND analysis = 0 AND eval_bar = 0 AND start_fen IS NULL AND COALESCE(start_ply, 0) = 0';
+const ADMIN_TYPE = { rated: ADMIN_RATED, casual: `NOT (${ADMIN_RATED})` };
+const ADMIN_VOIDED = { hide: 'voided = 0', only: 'voided = 1' };
+// Outcome of finished games; win / loss are from the side of the `user` filter and need it.
+const ADMIN_OUTCOME = {
+  white: "result = '1-0'",
+  black: "result = '0-1'",
+  draw: "result = '1/2-1/2'",
+  win: "((white_user = :user AND result = '1-0') OR (black_user = :user AND result = '0-1'))",
+  loss: "((white_user = :user AND result = '0-1') OR (black_user = :user AND result = '1-0'))",
+};
 const ADMIN_ORDER = { created: 'created_at', last: 'COALESCE(last_move_at, created_at)', ply: "length(moves) - length(replace(moves, ' ', ''))" };
 const qa = {
   count: db.prepare('SELECT COUNT(*) AS n FROM games'),
@@ -2451,7 +2463,8 @@ function adminRow(row, deltas) {
 
 /**
  * Games table for the admin page, in DataTables' server-side format: draw, start, length, search (id, names, accounts),
- * status (ADMIN_STATUS), user (an account on either side), order (ADMIN_ORDER), dir.
+ * status (ADMIN_STATUS), type (ADMIN_TYPE), voided (ADMIN_VOIDED), outcome (ADMIN_OUTCOME), user (an account on either side),
+ * order (ADMIN_ORDER), dir.
  */
 function adminGames(p) {
   const where = [ADMIN_STATUS[p.get('status')] ?? '1'];
@@ -2461,6 +2474,10 @@ function adminGames(p) {
     where.push('(white_user = :user OR black_user = :user)');
     args.user = user;
   }
+  if (ADMIN_TYPE[p.get('type')]) where.push(ADMIN_TYPE[p.get('type')]);
+  if (ADMIN_VOIDED[p.get('voided')]) where.push(ADMIN_VOIDED[p.get('voided')]);
+  const outcome = p.get('outcome');
+  if (ADMIN_OUTCOME[outcome] && (user || !['win', 'loss'].includes(outcome))) where.push(ADMIN_OUTCOME[outcome]);
   const search = (p.get('search') || '').trim().toLowerCase().slice(0, 60);
   if (search) {
     where.push(`(instr(lower(id), :s) > 0 OR instr(lower(white_name), :s) > 0 OR instr(lower(black_name), :s) > 0

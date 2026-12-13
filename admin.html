@@ -11,7 +11,7 @@
         integrity="sha384-IkYzSBi8dm4Cg6IWFobByqhtleZ+PI1q8HYZXz9QgfRw+9LiJ3uVKcGDIWZFa+0k"
         crossorigin="anonymous">
   <link rel="stylesheet" href="css/style.css?v=3">
-  <link rel="stylesheet" href="css/admin.css?v=6">
+  <link rel="stylesheet" href="css/admin.css?v=7">
   <script>
     try {
       const t = JSON.parse(localStorage.getItem('chess.settings.v1') || 'null')?.uiTheme;
@@ -24,7 +24,7 @@
   <script src="https://cdn.jsdelivr.net/npm/datatables.net@3.1.8/js/dataTables.min.js"
           integrity="sha384-db9oumPM423EegB6BjeUhpz9Z4frvJn1awTYn6d+g4tWBZR2yCZJapTLThWOLHCd"
           crossorigin="anonymous"></script>
-  <script type="module" src="js/admin.js?v=5"></script>
+  <script type="module" src="js/admin.js?v=6"></script>
 </head>
 <body class="admin">
   <!-- Same top navbar as index.html (js/nav.js). -->
@@ -76,15 +76,37 @@
               <option value="all">All</option>
               <option value="ongoing">Ongoing</option>
               <option value="finished">Finished</option>
-              <option value="rated">Rated (counts for Elo)</option>
-              <option value="voided">Voided</option>
               <option value="aborted">Aborted</option>
             </select>
           </label>
+          <label>Type
+            <select id="g-type">
+              <option value="">Rated and casual</option>
+              <option value="rated">Rated</option>
+              <option value="casual">Casual</option>
+            </select>
+          </label>
+          <label>Voided
+            <select id="g-voided">
+              <option value="">Included</option>
+              <option value="hide">Hidden</option>
+              <option value="only">Only voided</option>
+            </select>
+          </label>
           <label>Player account <input id="g-user" placeholder="username" maxlength="24" autocomplete="off"></label>
+          <label>Outcome
+            <select id="g-outcome">
+              <option value="">Any</option>
+              <option value="win" disabled>Wins (of the account)</option>
+              <option value="loss" disabled>Losses (of the account)</option>
+              <option value="draw">Draws</option>
+              <option value="white">White won</option>
+              <option value="black">Black won</option>
+            </select>
+          </label>
           <button type="button" id="g-reload"><i data-icon="rotate-ccw"></i><span class="lbl">Reload</span></button>
         </div>
-        <p class="hint-text">Voiding keeps a game on record but takes it out of ratings, profile stats and recent results; every rating is recomputed from the remaining games. Deleting removes it for good. Δ is the overall-ladder rating change the game caused.</p>
+        <p class="hint-text">Voiding keeps a game on record but takes it out of ratings, profile stats and recent results; every rating is recomputed from the remaining games. Deleting removes it for good. Names are green for the winner and red for the loser. Δ is the overall-ladder rating change the game caused.</p>
         <table id="games-table" class="display compact" style="width:100%"></table>
       </section>
 

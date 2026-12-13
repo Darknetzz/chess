@@ -37,6 +37,10 @@ table.kv td { padding: 3px 16px 3px 0; vertical-align: top; }
 .mono { font-family: ui-monospace, monospace; }
 .error { color: #b33a3a; }
 .side { white-space: nowrap; }
+.side .side-king { width: 18px; height: 18px; vertical-align: -4px; margin-right: 4px; }
+.side-name.won, .outcome.win { color: #43a047; }
+.side-name.lost, .outcome.loss { color: #e53935; }
+.side-name.neutral, .outcome.draw { color: var(--muted); }
 .delta { margin-left: 6px; font-size: 12px; font-weight: 600; }
 .delta.up { color: #2e7d32; }
 .delta.down { color: #c62828; }

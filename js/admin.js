@@ -6,6 +6,7 @@ import { confirmDialog, alertDialog } from './dialog.js';
 import { initNav } from './nav.js';
 import { api } from './api.js';
 import { initProfile } from './profile.js';
+import { pieceUrl } from './board.js';
 import { initAccountEdit } from './account-edit.js';
 import { initSettingsUi } from './settings-ui.js';
 import { initKeysSection } from './account.js';
@@ -108,13 +109,26 @@ loaders.overview = async () => {
 };
 
 // ---------- games ----------
-function sideHtml(s) {
+/** 'win' / 'loss' / 'draw' for side c ('w' / 'b') of a finished game, else null. */
+function outcomeOf(r, c) {
+  if (r.result === '1/2-1/2') return 'draw';
+  if (r.result === '1-0') return c === 'w' ? 'win' : 'loss';
+  if (r.result === '0-1') return c === 'b' ? 'win' : 'loss';
+  return null;
+}
+
+function sideHtml(r, c) {
+  const s = c === 'w' ? r.white : r.black;
   const name = s.engine ? (s.engine.browser ? (s.name || 'Stockfish (browser)') : `Stockfish ${s.engine.level}`) : s.name || s.user || 'Guest';
+  const o = outcomeOf(r, c);
+  const cls = `side-name ${o === 'win' ? 'won' : o === 'loss' ? 'lost' : 'neutral'}`;
   const label = s.user
-    ? `<a href="${ROOT}?player=${encodeURIComponent(s.user)}" data-user="${esc(s.user)}" title="@${esc(s.user)}">${esc(name)}</a>`
-    : esc(name);
+    ? `<a href="${ROOT}?player=${encodeURIComponent(s.user)}" data-user="${esc(s.user)}" class="${cls}" title="@${esc(s.user)}">${esc(name)}</a>`
+    : `<span class="${cls}">${esc(name)}</span>`;
+  const color = c === 'w' ? 'White' : 'Black';
+  const king = `<img class="side-king" src="${pieceUrl(c, 'k')}" alt="${color}" title="${color}">`;
   const d = s.delta == null ? '' : `<span class="delta ${s.delta >= 0 ? 'up' : 'down'}">${s.delta >= 0 ? '+' : ''}${s.delta.toFixed(1)}</span>`;
-  return `<span class="side">${label} ${d}</span>`;
+  return `<span class="side">${king}${label} ${d}</span>`;
 }
 
 function flagsHtml(r) {
@@ -133,7 +147,13 @@ function resultHtml(r) {
     const p = r.paused ? ` ${badge('paused', 'warn')}` : '';
     return `${badge('ongoing', 'live')}${p} <span class="muted">${c ? `${c.white ? '●' : '○'}${c.black ? '●' : '○'}` : ''}</span>`;
   }
-  return `<b>${esc(r.result === '*' ? '—' : r.result.replace('1/2-1/2', '½-½'))}</b> <span class="muted">${esc(endText(r.status, r.reason))}</span>`;
+  // Filtered to one account: its win / loss / draw. Otherwise the names' colours show who won; only a draw is spelled out.
+  const user = $('#g-user').val().trim().toLowerCase();
+  const side = user && (r.white.user?.toLowerCase() === user ? 'w' : r.black.user?.toLowerCase() === user ? 'b' : null);
+  const o = side ? outcomeOf(r, side) : r.result === '1/2-1/2' ? 'draw' : null;
+  const head = o ? `<b class="outcome ${o}">${{ win: 'Win', loss: 'Loss', draw: 'Draw' }[o]}</b> ` : '';
+  const text = endText(r.status, r.reason);
+  return `${head}<span class="muted">${esc(o === 'draw' && text.startsWith('Draw') ? text.replace(/^Draw ?/, '') : text)}</span>`;
 }
 
 function gameActions(r) {
@@ -164,6 +184,7 @@ loaders.games = () => {
       const q = new URLSearchParams({
         draw: d.draw, start: d.start, length: d.length, search: d.search?.value || '',
         status: $('#g-status').val(), user: $('#g-user').val().trim(),
+        type: $('#g-type').val(), voided: $('#g-voided').val(), outcome: $('#g-outcome').val(),
         order: (o && GAME_ORDER[o.column]) || 'created', dir: o?.dir || 'desc',
       });
       bot(`games?${q}`).then(callback, (e) => {
@@ -174,8 +195,8 @@ loaders.games = () => {
     columns: [
       { title: 'Game', data: 'game_id', render: (id, t, r) => `<a href="${ROOT}?game=${id}" target="_blank" rel="noopener" class="mono">${id}</a><br><span class="muted">${fmtDate(r.created_at)}</span>` },
       { title: 'Last move', data: 'last_move_at', render: (v) => `<span class="muted">${fmtDate(v)}</span>` },
-      { title: 'White', data: 'white', orderable: false, render: sideHtml },
-      { title: 'Black', data: 'black', orderable: false, render: sideHtml },
+      { title: 'White', data: 'white', orderable: false, render: (v, t, r) => sideHtml(r, 'w') },
+      { title: 'Black', data: 'black', orderable: false, render: (v, t, r) => sideHtml(r, 'b') },
       { title: 'Result', data: null, orderable: false, render: (v, t, r) => resultHtml(r) },
       { title: 'Moves', data: 'ply', className: 'dt-right', render: (p) => Math.ceil(p / 2) },
       { title: 'Flags', data: null, orderable: false, render: (v, t, r) => `${flagsHtml(r)}<br><span class="muted">${r.clock ? `${r.clock.initial_ms / 60000}+${r.clock.increment_ms / 1000}` : `${fmtMs(r.move_time_ms)}/move`}${r.creator ? ` · by @${esc(r.creator)}` : ''}</span>` },
@@ -185,14 +206,22 @@ loaders.games = () => {
   });
 };
 const reloadGames = () => tables.games?.ajax.reload(null, false);
-$('#g-status').on('change', reloadGames);
-$('#g-user').on('input', debounce(reloadGames, 350));
+$('#g-status, #g-type, #g-voided, #g-outcome').on('change', reloadGames);
+/** Wins / losses are counted from the account filter's side: only offered while one is set. */
+function syncOutcome() {
+  const none = !$('#g-user').val().trim();
+  if (none && ['win', 'loss'].includes($('#g-outcome').val())) $('#g-outcome').val(''); // before disabling: .val() skips disabled options
+  $('#g-outcome option[value=win], #g-outcome option[value=loss]').prop('disabled', none);
+}
+$('#g-user').on('input', () => syncOutcome()).on('input', debounce(reloadGames, 350));
 $('#g-reload').on('click', reloadGames);
 
 /** Games tab filtered to one account. */
 function gamesOf(user) {
   $('#g-user').val(user);
   $('#g-status').val('all');
+  $('#g-type, #g-voided, #g-outcome').val('');
+  syncOutcome();
   showTab('games');
   reloadGames();
 }

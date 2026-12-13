@@ -99,6 +99,16 @@ test('voiding a game undoes its rating change and hides it from stats; restoring
   assert.equal((await rest('/recent')).data.games.some((x) => x.game_id === g.game_id), false);
   assert.equal((await rest(`/${g.game_id}`)).data.voided, true);
   assert.equal((await rest('/admin/games?status=voided', { user: 'boss' })).data.recordsFiltered, 1);
+  const n = async (q) => (await rest(`/admin/games?search=${g.game_id}&${q}`, { user: 'boss' })).data.recordsFiltered;
+  assert.equal(await n('voided=only'), 1);
+  assert.equal(await n('voided=hide'), 0);
+  assert.equal(await n('type=rated'), 1);
+  assert.equal(await n('type=casual'), 0);
+  assert.equal(await n('outcome=black'), 1);
+  assert.equal(await n('outcome=draw'), 0);
+  assert.equal(await n('user=bob&outcome=win'), 1);
+  assert.equal(await n('user=bob&outcome=loss'), 0);
+  assert.equal(await n('user=alice&outcome=loss'), 1);
 
   await rest(`/admin/games/${g.game_id}/void`, { method: 'POST', body: { voided: false }, user: 'boss' });
   assert.equal(await rating('bob'), 1216);
