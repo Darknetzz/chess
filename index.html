@@ -132,18 +132,6 @@
         <label class="engine-mode wide" title="Eval bar: winning chances (E) · Full analysis: best move + evaluation (A)"><span class="ttl"><i data-icon="microscope"></i>Stockfish</span><select id="engine-mode"></select></label>
       </div>
 
-      <section class="fair-panel" id="fair-panel" hidden aria-label="Fair play (admins only)">
-        <div class="fair-top">
-          <span class="fair-title"><i data-icon="shield"></i>Fair play <span class="fp-badge">admins only</span></span>
-          <label class="check" title="Think time and engine rank in the move list"><input type="checkbox" class="switch" role="switch" id="fair-marks"> Move marks</label>
-          <button type="button" id="fair-live" class="fp-live" title="Engine-scan this game as played so far (provisional, not stored)" hidden><i data-icon="cpu"></i><span>Scan now</span></button>
-          <button type="button" id="fair-void" class="fp-btn" title="Void the game: drop it from ratings and stats" aria-label="Void the game" hidden><i data-icon="ban"></i></button>
-        </div>
-        <ul class="fair-sides" id="fair-sides"></ul>
-        <p class="hint-text" id="fair-note"></p>
-        <p class="hint-text fair-legend">Move marks: <span><span class="fp-key fp-r1"></span>engine's 1st choice</span> <span><span class="fp-key fp-r23"></span>2nd/3rd</span> <span><span class="fp-key fp-r0"></span>other</span> (scanned moves only); time = think time</p>
-      </section>
-
       <div class="nav">
         <button type="button" id="first" title="Start (Home)" aria-label="Go to start"><i data-icon="chevron-first"></i></button>
         <button type="button" id="undo" title="Undo (←)" aria-label="Undo"><i data-icon="chevron-left"></i></button>
@@ -162,6 +150,20 @@
         <button type="button" id="games-btn" title="Saved games (G)"><i data-icon="library"></i><span class="lbl">My games</span></button>
         <button type="button" id="settings-btn" class="wide" title="Settings (S)"><i data-icon="settings"></i><span class="lbl">Settings</span></button>
       </div>
+
+      <section class="fair-panel" id="fair-panel" hidden aria-label="Fair play (admins only)">
+        <div class="fair-top">
+          <button type="button" class="fair-title" id="fair-toggle" aria-expanded="true" aria-controls="fair-body" title="Show or hide fair play"><i data-icon="chevron-down"></i><i data-icon="shield"></i>Fair play <span class="fp-badge">admins only</span></button>
+          <label class="check" title="Think time and engine rank in the move list"><input type="checkbox" class="switch" role="switch" id="fair-marks"> Move marks</label>
+          <button type="button" id="fair-live" class="fp-live" title="Engine-scan this game as played so far (provisional, not stored)" hidden><i data-icon="cpu"></i><span>Scan now</span></button>
+          <button type="button" id="fair-void" class="fp-btn" title="Void the game: drop it from ratings and stats" aria-label="Void the game" hidden><i data-icon="ban"></i></button>
+        </div>
+        <div class="fair-body" id="fair-body">
+        <ul class="fair-sides" id="fair-sides"></ul>
+        <p class="hint-text" id="fair-note"></p>
+        <p class="hint-text fair-legend">Move marks: <span><span class="fp-key fp-r1"></span>engine's 1st choice</span> <span><span class="fp-key fp-r23"></span>2nd/3rd</span> <span><span class="fp-key fp-r0"></span>other</span> (scanned moves only); time = think time</p>
+        </div>
+      </section>
 
       <div class="hint-text keys">
         <div class="keys-title"><i data-icon="keyboard"></i> Keys</div>

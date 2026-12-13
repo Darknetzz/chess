@@ -624,6 +624,12 @@ button[hidden] { display: none; }
 .fair-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .fair-title { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin-right: auto; white-space: nowrap; }
 .fair-title .icon { width: 15px; height: 15px; color: var(--fp); }
+button.fair-title { padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+button.fair-title:hover .icon-chevron-down, button.fair-title:focus-visible .icon-chevron-down { color: var(--text); }
+.fair-title .icon-chevron-down { color: var(--muted); transition: transform .15s; }
+.fair-panel.collapsed .fair-title .icon-chevron-down { transform: rotate(-90deg); }
+.fair-body { display: flex; flex-direction: column; gap: 8px; }
+.fair-panel.collapsed .fair-body { display: none; }
 .fair-top .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .fair-sides { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .fp-side { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px; border: 1px solid var(--border); border-left-width: 3px; border-radius: 6px; background: color-mix(in srgb, var(--bg) 60%, transparent); }

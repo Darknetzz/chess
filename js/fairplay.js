@@ -11,6 +11,7 @@ import { profileLink } from './profile.js';
 
 const API = new URL('../api/games/admin/', import.meta.url);
 const MARKS_KEY = 'chess.fairplay.marks';
+const OPEN_KEY = 'chess.fairplay.open';
 const RECHECK_MS = 15_000; // while a scan is pending, or the game runs without new moves (tab-leaving reports)
 const LIVE_RECHECK_MS = 2_000; // while a live scan runs
 
@@ -46,6 +47,19 @@ const marksOn = () => {
     return true;
   }
 };
+
+const panelOpen = () => {
+  try {
+    return localStorage.getItem(OPEN_KEY) !== '0';
+  } catch {
+    return true;
+  }
+};
+
+function setOpen(open) {
+  $('#fair-panel').toggleClass('collapsed', !open);
+  $('#fair-toggle').attr('aria-expanded', String(open));
+}
 
 /** May the logged-in account see fair-play data of this game now? */
 function allowed(s, remote) {
@@ -260,6 +274,14 @@ export function fairMark(ply) {
 export function initFairPlay(h) {
   hooks = { ...hooks, ...h };
   if (h.kingUrl) kingUrl = h.kingUrl;
+  setOpen(panelOpen());
+  $('#fair-toggle').on('click', () => {
+    const open = $('#fair-panel').hasClass('collapsed');
+    setOpen(open);
+    try {
+      localStorage.setItem(OPEN_KEY, open ? '1' : '0');
+    } catch { /* private mode: this page only */ }
+  });
   $('#fair-marks').on('change', (e) => {
     try {
       localStorage.setItem(MARKS_KEY, e.target.checked ? '1' : '0');
