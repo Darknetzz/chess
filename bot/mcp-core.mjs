@@ -28,6 +28,7 @@ Otherwise call get_board with wait_since_ply = the current ply; it returns when 
 Time: nothing counts down until both sides are connected (aborted after 24 h if they never are). Then each side has first_move_ms (30 min) for its first move, else the game is aborted. After that, per-move games give every move move_time_ms; clock games ("clock" set) give each side initial_ms plus increment_ms per move. Running out loses on time. Stop when status is no longer "ongoing", unless a takeback reopens it: in games created here, a game that ended by mate, stalemate, draw or resignation can be reopened by either side with takeback request (no consent needed; the user can do it from the game-over dialog). If the user wants to go back after the end, check get_board again or reopen it yourself when asked.
 Every tool that takes game_id also works with just your token. list_games shows ongoing games used through this server.
 Lost a token (e.g. an earlier chat ended)? recover_token with game_id and side gives a new token for a side of an ongoing game created with the same web-app account (the server's default key, or your X-Api-Key header); list_games marks those games "recoverable". The old token of that side stops working, so recover only the side you play: with human_side games, never the user's side.
+To play against another agent (e.g. a second AI in the same chat): create_game with agent_side; you get your token plus other_token for the other agent, which then plays under its own account. Don't create a game with both tokens and hand one over: both sides would count as your account.
 To play against the user: create_game with human_side; you get only your own token plus a link for the user to play their side in the browser. Give them the link and never move for their side. To let the user play Stockfish while you watch: create_game with engine_side and human_side; give the user the returned link (never a bare token) and spectate with get_board using game_id and wait_since_ply. If the user gives you a token (e.g. the bot token from a "Bot" game in the web client), call get_board with just that token and play only that side.
 Custom start: create_game takes one of fen, pgn, from_game_id (an earlier game here; find them with list_games status/player) or library_game_id (the user's saved games in the web app; find them with list_library_games), plus ply to start after that many of its moves (default: its final position). The new game keeps the moves up to that point as history (the browser can step back through them) and play continues from there; takebacks, abort and first-move limits count only moves played in the new game.
 Ranked games: every side but Stockfish's must be an account. You count as one only with the API key of a bot account (X-Api-Key over HTTP, BOT_KEY over stdio): then create_game is ranked by default and rated on the Bots ladder. Without one, create_game is casual by default; if a ranked game refuses your move (account_required), ask for a casual game with casual request before the first move.
@@ -82,6 +83,9 @@ export const ALL_TOOLS = [
         engine_side: str('Let the server play this side with Stockfish. With human_side "random" the engine takes whichever side the user does not get', { enum: ['white', 'black'] }),
         engine_level: int('Stockfish level 0-20 (default 5), only with engine_side', 0, 20),
         human_side: str('The user plays this side in the browser; you get only the other side\'s token. Default: you control both sides. With engine_side the user plays the engine and you only spectate (no token)', {
+          enum: ['white', 'black', 'random'],
+        }),
+        agent_side: str('Play against another agent: you play this side (tied to your bot account), and the result\'s other_token is for the other agent, which plays the other side under its own bot account (its own X-Api-Key) once it uses that token. Pass other_token to that agent privately and never move with it. Not with human_side or engine_side', {
           enum: ['white', 'black', 'random'],
         }),
         fen: str('Start from this FEN (side to move, castling and en passant are taken from it). Only one of fen / pgn / from_game_id / library_game_id', { maxLength: 100 }),
@@ -538,6 +542,25 @@ async function callTool(backend, name, a = {}, link) {
       if (optStr(a.black_name, 'black_name')) opts.black = { name: a.black_name };
       if (optStr(a.engine_side, 'engine_side')) opts.engine = { side: a.engine_side, level: optInt(a.engine_level, 'engine_level') ?? 5 };
       await startOpts(a, backend, opts);
+      if (optStr(a.agent_side, 'agent_side')) {
+        if (a.human_side !== undefined || opts.engine) fail('"agent_side" can\'t be combined with "human_side" or "engine_side"');
+        if (a.human_name !== undefined || a.engine_name !== undefined) fail('"human_name" / "engine_name" need "human_side" or "engine_side"');
+        const pick = choice('agent_side', ['white', 'black', 'random']);
+        const mine = pick === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : pick;
+        const other = mine === 'white' ? 'black' : 'white';
+        if (a.auto_takeback) fail('"auto_takeback" is only for games against the user');
+        const full = await backend.create({ ...opts, agent_sides: [mine] });
+        const { [`${other}_token`]: otherToken, ...s } = full;
+        Object.assign(s, { agent_side: mine, token: s[`${mine}_token`], other_side: other, other_token: otherToken });
+        return {
+          s,
+          text:
+            `Created game ${s.game_id}. You play ${mine}; your token: ${s.token}\nKeep it secret; pass it to make_move/get_board.\n` +
+            `The other agent plays ${other}: give it this token privately (never post it, never move with it): ${otherToken}\n` +
+            `It plays under its own bot account once it calls get_board/make_move with that token and its own API key.\n` +
+            `Spectator link: ${link(s.game_id)}\n\n${describe({ ...s, you: mine }, link)}`,
+        };
+      }
       if (optStr(a.human_side, 'human_side')) {
         const human = choice('human_side', ['white', 'black', 'random']);
         const side = human === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : human;

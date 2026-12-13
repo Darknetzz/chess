@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const KEYS = { robo: `ck_${'r'.repeat(43)}`, alice: `ck_${'a'.repeat(43)}`, down: `ck_${'d'.repeat(43)}` }; // down: the web app fails to look it up
+const KEYS = { robo: `ck_${'r'.repeat(43)}`, robo2: `ck_${'q'.repeat(43)}`, alice: `ck_${'a'.repeat(43)}`, down: `ck_${'d'.repeat(43)}` }; // down: the web app fails to look it up
 const SIDS = { alice: 'sidalice0123456789', bob: 'sidbob00123456789', carol: 'sidcarol123456789' };
-const BOTS = new Set(['robo']);
+const BOTS = new Set(['robo', 'robo2']);
 const MCP_TOKEN = 'test-mcp-token';
 const SERVER = fileURLToPath(new URL('./server.mjs', import.meta.url));
 
@@ -178,6 +178,16 @@ test('MCP: an agent with a bot key plays ranked as the bot; without one it gets 
   await rest(`/${g2.game_id}/casual`, { method: 'POST', body: { token: g2.white_token, action: 'accept' } });
   await play(g2.game_id, { w: g2.white_token }, ['e2e4']);
   assert.equal((await tool('make_move', { token: g2.black_token, move: 'e7e5' })).isError, false);
+});
+
+test('MCP agent_side: two agents, each under its own bot account', async () => {
+  const c = await tool('create_game', { agent_side: 'white', white_name: 'Claude', black_name: 'GPT' }, 'robo');
+  assert.equal(c.isError, false, c.text);
+  assert.deepEqual([c.s.agent_side, c.s.other_side, c.s.white_token, c.s.black_token], ['white', 'black', c.s.token, undefined]);
+  assert.deepEqual([c.s.players.white.user, c.s.players.black.user, c.s.rated], ['robo', null, true]);
+  const b = await tool('get_board', { token: c.s.other_token }, 'robo2');
+  assert.deepEqual([b.s.you, b.s.players.black.user, b.s.players.black.bot, b.s.players.black.name], ['black', 'robo2', true, 'GPT']);
+  assert.equal((await tool('create_game', { agent_side: 'white', human_side: 'black' }, 'robo')).isError, true);
 });
 
 test("MCP: a person's API key still works (no binding, no error)", async () => {

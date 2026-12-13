@@ -1714,11 +1714,16 @@ function renderNet() {
     const engineHere = netEngineSide() === c;
     const live = s?.status === 'ongoing';
     const on = live && (you || engineHere || !!p.connected);
-    const tags = [you && 'you', (p.engine || engineHere) && 'engine', p.bot && 'bot account', live && !on && 'not connected'].filter(Boolean).join(' · ');
+    const mark = (ic, cls, title) => `<span class="pi ${cls}" role="img" title="${title}" aria-label="${title}">${icon(ic)}</span>`;
+    const marks = [
+      (p.engine || engineHere) && mark('cpu', 'engine', 'Stockfish plays this side'),
+      p.bot && mark('bot', 'bot', 'Bot account: a program plays it'),
+      live && mark(on ? 'wifi' : 'wifi-off', on ? 'conn on' : 'conn', on ? 'Connected' : 'Not connected'),
+    ].filter(Boolean).join('');
     const cls = s?.status === 'ongoing' && s.turn === side ? 'to-move' : '';
-    return `<li class="${cls}"><span class="dot${on ? ' on' : ''}" title="${on ? 'Connected' : 'Not connected'}"></span>`
-      + `<img class="side-king" src="${pieceUrl(c, 'k')}" alt="${COLOR_NAME[c]}" title="${COLOR_NAME[c]}">`
-      + `${avatarHtml(who[c], 'sm')}<span class="name"${who[c].user ? ` data-user="${esc(who[c].user)}"` : ''}>${esc(who[c].name)}</span><span class="tag">${tags}</span>`
+    return `<li class="${cls}"><img class="side-king" src="${pieceUrl(c, 'k')}" alt="${COLOR_NAME[c]}" title="${COLOR_NAME[c]}">`
+      + `${avatarHtml(who[c], 'sm')}<span class="name"${who[c].user ? ` data-user="${esc(who[c].user)}"` : ''}>${esc(who[c].name)}</span>`
+      + `${you ? '<span class="tag">you</span>' : ''}<span class="marks">${marks}</span>`
       + (you && live ? `<button type="button" class="link rename" title="Change your name" aria-label="Change your name">${icon('pencil')}</button>` : '')
       + '</li>';
   });
