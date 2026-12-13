@@ -695,6 +695,11 @@ function playerOutcome() {
     const s = remote.server;
     if (!s || s.status === 'aborted') return null;
     [mine, result, reason] = [remote.side, s.result, remoteEndText(s)];
+    if (!mine) { // spectating: who won, not how it went for you
+      if (result === '1/2-1/2') return { kind: 'draw', reason };
+      if (result === '1-0' || result === '0-1') return { kind: 'winner', winner: result === '1-0' ? 'w' : 'b', reason };
+      return null;
+    }
   } else if (isBot()) {
     mine = state.humanColor;
     ({ result, termination: reason } = outcomeOf(game, atEnd() ? state.resigned : null));
@@ -705,7 +710,7 @@ function playerOutcome() {
   return { kind: (result === '1-0') === (mine === 'w') ? 'won' : 'lost', reason };
 }
 
-// Game-over modal: only when a game you play ends while you watch (not on loading a finished game).
+// Game-over modal: only when a game you play or spectate ends while you watch (not on loading a finished game).
 let goKey = null;
 let goArmed = false;
 function watchGameOver(over, outcome) {
@@ -726,10 +731,13 @@ const GAME_OVER = {
   lost: ['flag', 'You lost'],
   draw: ['handshake', 'Draw'],
 };
-function showGameOver({ kind, reason }) {
-  const [ico, title] = GAME_OVER[kind];
-  $('#go-title').html(`${icon(ico)}${title}`);
+function showGameOver({ kind, winner, reason }) {
   const { w, b } = shownPlayers();
+  const wname = kind === 'winner' && (winner === 'w' ? w : b).name;
+  const [ico, title] = kind === 'winner'
+    ? ['trophy', `${esc(wname || COLOR_NAME[winner])} wins${wname && wname !== COLOR_NAME[winner] ? ` (${COLOR_NAME[winner]})` : ''}`]
+    : GAME_OVER[kind];
+  $('#go-title').html(`${icon(ico)}${title}`);
   $('#go-players').html(`${playerHtml(w, 'lg')}<span class="muted">vs</span>${playerHtml(b, 'lg')}`);
   $('#go-reason').text(reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : '');
   const dlg = $('#gameover-modal').toggleClass('lost', kind === 'lost')[0];
