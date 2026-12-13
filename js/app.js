@@ -1273,6 +1273,7 @@ function syncNewGameForm() {
   const opp = ngOpponent();
   const online = !ngLocal(opp);
   $('#newgame-form .ng-online').prop('hidden', !online);
+  $('#newgame-form .ng-name').prop('hidden', !online || !!api.user);
   $('#newgame-form .ng-side').prop('hidden', opp === 'analysis');
   $('#ng-engine-ttl').text(online ? 'Stockfish help allowed' : 'Stockfish help');
   $('#newgame-form .ng-stockfish').prop('hidden', opp !== 'stockfish');
@@ -1285,7 +1286,8 @@ function syncNewGameForm() {
   const why = !api.user ? 'log in to play ranked games'
     : ngEngine.value !== 'off' ? 'Stockfish help is allowed'
       : ngTab === 'import' ? 'it starts from an imported position' : '';
-  $('#ng-rated').prop('disabled', !!why).val(why || !ngRated ? 'casual' : 'ranked');
+  $('#ng-rated input').prop('disabled', !!why);
+  $(`#ng-rated input[value="${why || !ngRated ? 'casual' : 'ranked'}"]`).prop('checked', true);
   $('#ng-rated-note').text(why ? `Casual only: ${why}.`
     : !ngRated ? 'Casual games are recorded and shown in your profile, but leave your rating alone.'
       : opp === 'bot' ? 'Ranked: the bot must play as a bot account (its API key as BOT_KEY / X-Api-Key). Bot games count on the Bots ladder.'
@@ -1294,7 +1296,7 @@ function syncNewGameForm() {
 }
 /** The dialog's own ranked/casual choice, kept while a forced "casual" is shown. */
 let ngRated = true;
-$('#ng-rated').on('change', (e) => {
+$('#ng-rated').on('change', 'input', (e) => {
   ngRated = e.target.value === 'ranked';
   syncNewGameForm();
 });
@@ -1356,7 +1358,7 @@ async function startFromDialog() {
   const allowAnalysis = engineMode === 'full';
   const name = String($('#ng-name').val()).trim();
   const local = ngLocal(opp);
-  const rated = $('#ng-rated').val() === 'ranked';
+  const rated = $('#ng-rated input:checked').val() === 'ranked';
   changeSettings({
     side: sideSel, level, evalBar, allowAnalysis, analysis: allowAnalysis,
     ...(opp === 'stockfish' ? { freeUndo: local } : {}),

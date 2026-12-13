@@ -246,6 +246,12 @@
         </label>
       </div>
       <div class="group ng-pane" data-pane="new import">
+        <fieldset id="ng-rated" class="tiles ng-online">
+          <legend><i data-icon="trophy"></i>Game type</legend>
+          <label class="tile"><input type="radio" name="rated" value="ranked" checked><i data-icon="trophy"></i><b>Ranked</b><small>Counts toward your rating</small></label>
+          <label class="tile"><input type="radio" name="rated" value="casual"><i data-icon="handshake"></i><b>Casual</b><small>Recorded, not rated</small></label>
+        </fieldset>
+        <p class="ng-online muted" id="ng-rated-note"></p>
         <fieldset id="ng-opponent" class="tiles">
           <legend><i data-icon="swords"></i>Opponent</legend>
           <label class="tile"><input type="radio" name="opponent" value="human" checked><i data-icon="users"></i><b>Human</b><small>Send an invite link</small></label>
@@ -253,7 +259,7 @@
           <label class="tile"><input type="radio" name="opponent" value="bot"><i data-icon="bot"></i><b>External bot</b><small>Get an API token</small></label>
           <label class="tile"><input type="radio" name="opponent" value="analysis"><i data-icon="microscope"></i><b>Analysis board</b><small>Local, both sides, undo</small></label>
         </fieldset>
-        <label class="ng-online"><span class="ttl"><i data-icon="user-pen"></i>Your name</span>
+        <label class="ng-online ng-name"><span class="ttl"><i data-icon="user-pen"></i>Your name</span>
           <input id="ng-name" data-bwignore data-1p-ignore data-lpignore="true" maxlength="40" autocomplete="nickname" placeholder="Shown next to your colour">
         </label>
         <label class="ng-side"><span class="ttl"><i data-icon="chess-king"></i>You play</span>
@@ -295,13 +301,6 @@
         <label class="ng-online check" title="Admins who don't play can always see it; this is about a player who is an admin"><input type="checkbox" class="switch" role="switch" id="ng-fair-view"> Let a player who is a site admin see fair-play data (think times, leaving the tab) during the game</label>
         <label class="engine-mode"><span class="ttl" id="ng-engine-ttl">Stockfish help</span><select id="ng-engine"></select></label>
         <p class="muted">Eval bar: winning chances. Full analysis: best move + evaluation. Either marks the game as assisted.</p>
-        <label class="ng-online"><span class="ttl"><i data-icon="trophy"></i>Game type</span>
-          <select id="ng-rated">
-            <option value="ranked">Ranked (counts toward your rating)</option>
-            <option value="casual">Casual (recorded, not rated)</option>
-          </select>
-        </label>
-        <p class="ng-online muted" id="ng-rated-note"></p>
         <label class="ng-online ng-move"><span class="ttl"><i data-icon="hourglass"></i>Time per move (running out loses)</span>
           <select id="ng-time">
             <option value="30000">30 seconds</option>
