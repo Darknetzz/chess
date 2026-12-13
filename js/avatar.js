@@ -2,6 +2,7 @@
 // Engines and bots get an icon. Avatars (and names) of accounts carry data-user, which opens the profile (profile.js).
 import { esc } from './util.js';
 import { icon } from './icons.js';
+import { pieceUrl } from './board.js';
 
 const BASE = new URL('../api/profile.php', import.meta.url);
 const versions = new Map(); // username (lower case) -> picture version when known (0 = none)
@@ -79,9 +80,12 @@ export function localUser(name, user, me) {
   return n === me.username.toLowerCase() || n === String(me.settings?.playerName || '').toLowerCase() ? me.username : null;
 }
 
-/** Avatar followed by the name; the name links to the profile when the player is an account. bot: a bot account (badge). */
+/** Avatar followed by the name; the name links to the profile when the player is an account. bot: a bot account (badge).
+ * side: 'w' / 'b' puts that colour's king (current piece set) in front. */
 export function playerHtml(p, size = 'sm') {
   const name = esc(p.name || '?');
   const bot = p.bot ? '<span class="badge bot-badge" title="Bot account: a program plays it">Bot</span>' : '';
-  return `<span class="pl">${avatarHtml(p, size)}<span class="pl-name"${p.user ? ` data-user="${esc(p.user)}"` : ''}>${name}</span>${bot}</span>`;
+  const color = { w: 'White', b: 'Black' }[p.side];
+  const king = color ? `<img class="side-king" src="${pieceUrl(p.side, 'k')}" alt="${color}" title="${color}">` : '';
+  return `<span class="pl">${king}${avatarHtml(p, size)}<span class="pl-name"${p.user ? ` data-user="${esc(p.user)}"` : ''}>${name}</span>${bot}</span>`;
 }

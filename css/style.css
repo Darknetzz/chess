@@ -774,6 +774,7 @@ a.fp-name:hover, a.fp-name:focus-visible { color: var(--accent); text-decoration
 .avatar[data-user]:hover, .avatar[data-user]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 span[data-user]:not(.avatar):hover { text-decoration: underline; }
 .pl { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; vertical-align: middle; }
+.pl .side-king { width: 18px; height: 18px; flex: none; }
 .pl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .captured .avatar { margin-right: 8px; }
 .account-avatar { display: inline-flex; }

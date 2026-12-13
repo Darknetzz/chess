@@ -19,7 +19,7 @@ const REFRESH_MS = 20_000;
 const pname = (p, side) => ({ name: p.name || p.user || (side === 'white' ? 'White' : 'Black'), user: p.user, bot: !!p.bot, kind: p.engine ? 'engine' : p.name === 'Bot' ? 'bot' : null });
 const vs = (g) => {
   const { w, b } = seats(pname(g.players.white, 'white'), pname(g.players.black, 'black'));
-  return `${playerHtml(w)} <span class="muted">vs</span> ${playerHtml(b)}`;
+  return `${playerHtml({ ...w, side: 'w' })} <span class="muted">vs</span> ${playerHtml({ ...b, side: 'b' })}`;
 };
 const tc = (g) => (g.clock ? `${+(g.clock.initial_ms / 60000).toFixed(2)}+${+(g.clock.increment_ms / 1000).toFixed(1)}` : `${Math.round(g.move_time_ms / 1000)}s/move`);
 const moveNo = (ply) => (ply ? `move ${Math.ceil(ply / 2)}` : 'not started');
@@ -75,7 +75,7 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
     return t === 'Ranked' ? '' : ` · ${esc(t)}`;
   };
 
-  const side = (name, user) => playerHtml({ name: name || '?', user: localUser(name, user, api.user), kind: kindOfName(name) });
+  const side = (name, user, c) => playerHtml({ name: name || '?', user: localUser(name, user, api.user), kind: kindOfName(name), side: c });
   const names = (g) => ['white', 'black'].map((k) => [g.players[k].name, g.players[k].user]).flat().filter(Boolean).join(' ');
   const yourMove = (r) => r.net && r.g.turn === r.g.you;
 
@@ -93,7 +93,7 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
       const g = r.g;
       if (!r.net) {
         return `<div class="game-row">
-        <div class="game-info"><div class="game-players">${side(g.white, g.whiteUser)} <span class="muted">vs</span> ${side(g.black, g.blackUser)}</div>
+        <div class="game-info"><div class="game-players">${side(g.white, g.whiteUser, 'w')} <span class="muted">vs</span> ${side(g.black, g.blackUser, 'b')}</div>
           <div class="game-sub muted">${g.mode === 'free' ? 'Analysis board' : 'Local game'} · ${esc(moveNo(g.moves.length))} · ${esc(ago((g.updatedAt || g.createdAt) * 1000))}</div></div>
         <div class="game-actions"><button type="button" data-resume>Resume</button></div>
       </div>`;

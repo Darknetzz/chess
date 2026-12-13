@@ -15,7 +15,7 @@ function vs(g) {
   let p = { w: side(g.white, g.whiteUser), b: side(g.black, g.blackUser) };
   if (g.mode === 'net') p = seats(p.w, p.b);
   else p = { w: { ...p.w, user: localUser(g.white, p.w.user, api.user) }, b: { ...p.b, user: localUser(g.black, p.b.user, api.user) } };
-  return `${playerHtml(p.w)} <span class="muted">vs</span> ${playerHtml(p.b)}`;
+  return `${playerHtml({ ...p.w, side: 'w' })} <span class="muted">vs</span> ${playerHtml({ ...p.b, side: 'b' })}`;
 }
 const RESULT_TEXT = { '1-0': '1–0', '0-1': '0–1', '1/2-1/2': '½–½', '*': 'in progress' };
 
