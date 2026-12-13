@@ -152,6 +152,49 @@ test('creator survives a restart', async () => {
   assert.equal((await tool('make_move', { token: rec.s.token, move: 'e2e4' })).isError, false);
 });
 
+test('get_links: creator and admin get the unchanged join links, others are refused', async () => {
+  const { s: game } = await tool('create_game', { human_side: 'white' }); // alice (default key) created it, agent plays black
+  const id = game.game_id;
+  const humanToken = new URL(game.human_link).hash.replace('#token=', '');
+
+  const mine = await tool('get_links', { game_id: id });
+  assert.equal(mine.isError, false, mine.text);
+  assert.deepEqual(mine.s.tokens, { white: humanToken, black: game.token });
+  assert.equal(mine.s.white_link, game.human_link);
+  assert.ok(mine.s.watch_link.endsWith(`/?game=${id}`));
+  assert.ok(mine.text.includes(game.human_link));
+  // Nothing was replaced: both tokens still play, and the sides stay as they were.
+  assert.equal((await tool('make_move', { token: humanToken, move: 'e2e4' })).isError, false);
+  assert.equal((await tool('get_board', { token: game.token })).s.you, 'black');
+
+  assert.equal((await tool('get_links', { game_id: id }, KEYS.bob)).s.error, 'not_creator');
+  assert.deepEqual((await tool('get_links', { game_id: id }, KEYS.boss)).s.tokens, { white: humanToken, black: game.token });
+
+  // A recovered token is the one shown afterwards.
+  const rec = await tool('recover_token', { game_id: id, side: 'black' });
+  assert.equal((await tool('get_links', { game_id: id })).s.tokens.black, rec.s.token);
+
+  // REST: needs the account; the state alone never carries tokens.
+  assert.equal((await rest(`/${id}/links`)).status, 401);
+  assert.equal((await rest(`/${id}/links`, { headers: { 'X-Api-Key': KEYS.bob } })).status, 403);
+  assert.equal((await rest(`/${id}/links`, { headers: { 'X-Api-Key': KEYS.alice } })).data.tokens.white, humanToken);
+  assert.equal((await rest(`/${id}/links`, { method: 'POST', body: {} })).status, 405);
+  assert.equal(JSON.stringify((await rest(`/${id}`)).data).includes(humanToken), false);
+});
+
+test('get_links: never the engine side; browser-created games too; survives a restart', async () => {
+  const { s: eng } = await tool('create_game', { human_side: 'white', engine_side: 'black' });
+  assert.deepEqual(Object.keys((await tool('get_links', { game_id: eng.game_id })).s.tokens), ['white']);
+
+  const cookie = { Cookie: `chess_sid=${SIDS.alice}` };
+  const { data: game } = await rest('', { method: 'POST', body: { me: 'white' }, headers: cookie });
+  assert.deepEqual((await rest(`/${game.game_id}/links`, { headers: cookie })).data.tokens, { white: game.white_token, black: game.black_token });
+
+  await stopBot();
+  await startBot();
+  assert.deepEqual((await tool('get_links', { game_id: game.game_id })).s.tokens, { white: game.white_token, black: game.black_token });
+});
+
 test('Playing now: a set-up game nobody is connected to is listed as waiting; a seat nobody took is not', async () => {
   const { s: both } = await tool('create_game', { white_name: 'Claude', black_name: 'GPT' });
   const { s: open } = await tool('create_game', { human_side: 'black' }); // black: an unnamed invite nobody opened

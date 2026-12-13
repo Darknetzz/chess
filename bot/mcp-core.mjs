@@ -4,6 +4,7 @@
 //   draw(id, token, action) / takeback(id, token, action) / rules(id, token, analysis) / casual(id, token, action) / pgn(id, token) -> text / lookup(token) -> id
 //   list({ status, player, limit }) -> states (+ recoverable) / library(key, { id } | { limit, offset }) -> web-app game record(s); libraryKey: default key or undefined
 //   recover(id, side) -> state + you + token: a new token for a side of a game the caller's web-app account created
+//   links(id) -> state + tokens { white?, black? }: the unchanged tokens of the sides the caller's account may have (null: not stored)
 //   optional: analyse(fen, { lines, depth, ms }) -> { depth, lines: [{ cp, mate, depth, pv }] } (side to move's view) and
 //   analysisLimits { depth, ms }. Without analyse the analyze_position tool is not offered.
 //   optional: liveBlocked(state) -> true when analyze_position must refuse that ongoing game (fair play).
@@ -28,6 +29,7 @@ Otherwise call get_board with wait_since_ply = the current ply; it returns when 
 Time: nothing counts down until both sides are connected (aborted after 24 h if they never are). Then each side has first_move_ms (30 min) for its first move, else the game is aborted. After that, per-move games give every move move_time_ms; clock games ("clock" set) give each side initial_ms plus increment_ms per move. Running out loses on time. An admin may pause a game ("paused" in get_board): time stands still and nobody can move or take back until it is resumed, so keep waiting with get_board. Stop when status is no longer "ongoing", unless a takeback reopens it: in games created here, a game that ended by mate, stalemate, draw or resignation can be reopened by either side with takeback request (no consent needed; the user can do it from the game-over dialog). If the user wants to go back after the end, check get_board again or reopen it yourself when asked.
 Every tool that takes game_id also works with just your token. list_games shows ongoing games used through this server.
 Lost a token (e.g. an earlier chat ended)? recover_token with game_id and side gives a new token for a side of an ongoing game created with the same web-app account (the server's default key, or your X-Api-Key header); list_games marks those games "recoverable". The old token of that side stops working, so recover only the side you play: with human_side games, never the user's side.
+Lost a link? get_links with game_id shows the watch link and the join links of such a game again (the same account, or an admin for any game) and changes no token: use it when the user asks for their link again, or to get your own token back. Prefer it to recover_token, which is for a token that must be replaced or a game too old to have stored ones.
 To play against another agent (e.g. a second AI in the same chat): create_game with agent_side; you get your token plus other_token for the other agent, which then plays under its own account. Don't create a game with both tokens and hand one over: both sides would count as your account.
 To play against the user: create_game with human_side; you get only your own token plus a link for the user to play their side in the browser. Give them the link and never move for their side. To let the user play Stockfish while you watch: create_game with engine_side and human_side; give the user the returned link (never a bare token) and spectate with get_board using game_id and wait_since_ply. If the user gives you a token (e.g. the bot token from a "Bot" game in the web client), call get_board with just that token and play only that side.
 Custom start: create_game takes one of fen, pgn, from_game_id (an earlier game here; find them with list_games status/player) or library_game_id (the user's saved games in the web app; find them with list_library_games), plus ply to start after that many of its moves (default: its final position). The new game keeps the moves up to that point as history (the browser can step back through them) and play continues from there; takebacks, abort and first-move limits count only moves played in the new game.
@@ -189,6 +191,23 @@ export const ALL_TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'get_links',
+    title: 'Get chess game links',
+    description:
+      'Show the links of a chess game again: the watch link (no token) and the join link of each side (with its token), e.g. when the user lost theirs. ' +
+      'No token is changed, so links already in use keep working. Join links are only for games created with the same web-app account ' +
+      '(the server default key or your X-Api-Key header), without sides bound to another account; an admin account gets every side of any game. ' +
+      'Never the server engine\'s side. Give a join link only to whoever plays that side and never move with the user\'s token. ' +
+      'Games older than stored tokens have no join link to show: recover_token gives a new one.',
+    inputSchema: {
+      type: 'object',
+      properties: { game_id: str('Game id (see list_games)', { pattern: '^[A-Za-z0-9]{10}$' }) },
+      required: ['game_id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'list_library_games',
@@ -690,6 +709,20 @@ The old ${s.you} token no longer works. Keep this one secret; pass it to make_mo
 
 ${describe(s, link)}`,
       };
+    }
+    case 'get_links': {
+      const full = await backend.links(reqStr(a.game_id, 'game_id'));
+      const s = { ...full, watch_link: link(full.game_id) };
+      const lines = [`Links for game ${s.game_id} (no token was changed).`, `Watch (no token, anyone may have it): ${s.watch_link}`];
+      for (const side of ['white', 'black']) {
+        if (!(side in s.tokens)) continue;
+        if (s.tokens[side]) {
+          s[`${side}_link`] = link(s.game_id, s.tokens[side]);
+          lines.push(`Play ${side} (contains ${side}'s token: only for whoever plays ${side}): ${s[`${side}_link`]}`);
+        } else lines.push(`Play ${side}: no stored token (the game is older than stored tokens); recover_token gives a new link.`);
+      }
+      if (!Object.keys(s.tokens).length) lines.push('No join links: the sides are the server engine\'s or bound to another account.');
+      return { s, text: `${lines.join('\n')}\n\n${describe(s, link)}` };
     }
     case 'list_library_games': {
       const limit = optInt(a.limit, 'limit') ?? 20;

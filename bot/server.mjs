@@ -290,6 +290,17 @@ if (db.prepare('PRAGMA user_version').get().user_version < 20) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 21) {
+  // white_token / black_token: the side's token itself, next to its hash, so the creator or an admin can be shown the join
+  // link again without replacing the token (get_links). NULL: the engine's side, or a game older than this.
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN white_token TEXT;
+    ALTER TABLE games ADD COLUMN black_token TEXT;
+    PRAGMA user_version = 21;
+    COMMIT;
+  `);
+}
 // Accounts that keep their games out of the public feeds (live games, recent results): Settings → API keys & account.
 db.exec('CREATE TABLE IF NOT EXISTS feed_hidden (user TEXT PRIMARY KEY COLLATE NOCASE)');
 const feedHidden = new Set(db.prepare('SELECT user FROM feed_hidden').all().map((r) => r.user.toLowerCase()));
@@ -436,8 +447,8 @@ function applySettings() {
 const q = {
   insert: db.prepare(`INSERT INTO games (id, created_at, white_hash, black_hash, move_time_ms, deadline_at, white_name, black_name, engine_side, engine_level,
     clock_ms, increment_ms, white_ms, black_ms, premoves, eval_bar, analysis, agent, start_fen, source, auto_takeback, white_user, black_user, client_engine_side, rated,
-    moves, start_ply, creator, white_bot, black_bot, login_required, fair_view)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    moves, start_ply, creator, white_bot, black_bot, login_required, fair_view, white_token, black_token)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   get: db.prepare('SELECT * FROM games WHERE id = ?'),
   ongoing: db.prepare(`SELECT * FROM games WHERE status = 'ongoing'`),
   save: db.prepare(`UPDATE games SET moves = ?, status = ?, result = ?, reason = ?, last_move_at = ?, deadline_at = ?, white_ms = ?, black_ms = ?, joined_at = ?,
@@ -453,7 +464,10 @@ const q = {
   restart: db.prepare('UPDATE games SET deadline_at = ?, last_move_at = ?, joined_at = ? WHERE id = ?'),
   name: { w: db.prepare('UPDATE games SET white_name = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_name = ? WHERE id = ?') },
   user: { w: db.prepare('UPDATE games SET white_user = ?, white_bot = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_user = ?, black_bot = ? WHERE id = ?') },
-  token: { w: db.prepare('UPDATE games SET white_hash = ? WHERE id = ?'), b: db.prepare('UPDATE games SET black_hash = ? WHERE id = ?') },
+  token: {
+    w: db.prepare('UPDATE games SET white_hash = ?, white_token = ? WHERE id = ?'),
+    b: db.prepare('UPDATE games SET black_hash = ?, black_token = ? WHERE id = ?'),
+  },
   // Finished games of an account, newest first (profile stats). Aborted games and games against oneself don't count.
   byUser: db.prepare(`SELECT id, created_at, last_move_at, status, reason, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated,
     analysis, eval_bar, start_fen, voided, white_bot, black_bot
@@ -1050,7 +1064,8 @@ function reissue(g, user, sideName) {
   else if (!sides.includes(side)) throw err(403, 'not_recoverable', `${SIDE[side]} can't be recovered (engine side, or bound to another account)`);
   const token = randomBytes(32).toString('base64url');
   r[`${SIDE[side]}_hash`] = hash(token);
-  q.token[side].run(r[`${SIDE[side]}_hash`], r.id);
+  r[`${SIDE[side]}_token`] = token;
+  q.token[side].run(r[`${SIDE[side]}_hash`], token, r.id);
   g.epoch[side]++;
   g.open[side] = 0;
   g.seen[side] = 0;
@@ -1060,6 +1075,24 @@ function reissue(g, user, sideName) {
   persist(g);
   wake(g);
   return { ...state(g), you: SIDE[side], token };
+}
+
+/**
+ * The game state plus "tokens": the stored token of every side the account may have, unchanged (unlike reissue). An admin
+ * gets every side, the creator the sides not bound to another account; never the server engine's. A side's token is null
+ * when the game is older than stored tokens: then only reissue gives a join link.
+ */
+function sideTokens(g, user) {
+  const r = g.row;
+  if (!user) throw err(401, 'no_account', 'Join links need the web-app account that created the game: sign in, or send its API key as "X-Api-Key: ck_…"');
+  const admin = isAdmin(user);
+  if (!admin && !same(r.creator, user)) throw err(403, 'not_creator', `Game ${r.id} was not created by ${user}`);
+  const tokens = {};
+  for (const c of ['w', 'b']) {
+    if (r.engine_side === c || !(admin || !r[`${SIDE[c]}_user`] || same(r[`${SIDE[c]}_user`], user))) continue;
+    tokens[SIDE[c]] = r[`${SIDE[c]}_token`] ?? null;
+  }
+  return { ...state(g), tokens };
 }
 
 /** Tie an account to a side (once, while the game is on; never an engine side). Returns whether it changed anything. */
@@ -1453,7 +1486,8 @@ function create(body, req, user = null, creator = null, bindSides = null) {
   q.insert.run(id, now, hash(tokens.white), hash(tokens.black), ms, now + JOIN_MS, names.white, names.black, engine?.side ?? null, engine?.level ?? null,
     clock?.initial ?? null, clock?.inc ?? null, clock?.initial ?? null, clock?.initial ?? null, body.premoves === false ? 0 : 1, body.eval_bar === true ? 1 : 0, body.analysis === true ? 1 : 0, body.agent === true ? 1 : 0,
     start.fen, start.source, autoTb, users.w, users.b, SIDE_CODE[body.client_engine_side] ?? null, rated ? 1 : 0,
-    start.moves.join(' '), start.moves.length, creator, bots.w, bots.b, rated ? 1 : 0, (body.fair_view ?? cfg.anticheat_fair_view) ? 1 : 0);
+    start.moves.join(' '), start.moves.length, creator, bots.w, bots.b, rated ? 1 : 0, (body.fair_view ?? cfg.anticheat_fair_view) ? 1 : 0,
+    engine?.side === 'w' ? null : tokens.white, engine?.side === 'b' ? null : tokens.black);
   const g = load(id);
   const out = { ...state(g) };
   // The server plays the engine side, so its token is never handed out.
@@ -2241,6 +2275,7 @@ function mcpBackend(req, signal) {
       markMcp(g);
       return s;
     },
+    links: async (id) => sideTokens(needGame(id), await me()),
     get: async (id, token) => {
       const [g, side] = await join(id, token);
       return withYou(state(g), side);
@@ -2679,7 +2714,7 @@ async function handleAdmin(req, res, url) {
   return send(res, 200, adminRow(g.row, ratings().deltas));
 }
 
-const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|casual|pgn|recover|focus))?)?\/?$/;
+const ROUTE = /^\/api\/games(?:\/([^/]+)(?:\/(move|resign|wait|name|claim|abort|draw|takeback|rules|casual|pgn|recover|links|focus))?)?\/?$/;
 const POST_ACTIONS = { move, name: rename, resign, abort, draw, takeback, rules, casual, focus: reportFocus };
 
 async function handle(req, res) {
@@ -2714,6 +2749,14 @@ async function handle(req, res) {
   if (!m) throw err(404, 'not_found', 'Unknown endpoint');
   const [, id, action] = m;
   if (action === 'recover' && id !== 'by-token') return handleRecover(req, res, id);
+  if (action === 'links' && id !== 'by-token') {
+    // The stored tokens of the sides the caller (session cookie or X-Api-Key) may have: see sideTokens.
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      throw err(405, 'method_not_allowed', 'Use GET for this endpoint');
+    }
+    return send(res, 200, sideTokens(needGame(id), await caller(req)));
+  }
   const want = !id ? 'POST' : !action || action === 'wait' || action === 'pgn' || id === 'by-token' ? 'GET' : 'POST';
   if (req.method !== want) {
     res.setHeader('Allow', want);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // MCP server over stdio for the bot API: create_game, make_move, get_board, resign, abort, draw, takeback, set_analysis, get_pgn,
-// list_games, list_library_games, recover_token (analyze_position needs the server's engine: POST /mcp only). Calls the REST API at BOT_API_URL (default http://localhost:3000); the saved-games library is
+// list_games, list_library_games, recover_token, get_links (analyze_position needs the server's engine: POST /mcp only). Calls the REST API at BOT_API_URL (default http://localhost:3000); the saved-games library is
 // api/games.php on the same site, read with a web-app API key (tool argument, or LIBRARY_KEY as the default). No npm deps.
 //   {"command": "node", "args": ["bot/mcp.mjs"], "env": {"BOT_API_URL": "https://chess.example.com", "LIBRARY_KEY": "ck_…"}}
 // BOT_KEY: API key of a bot account (marked as a bot in the web app): the agent plays its sides as that bot, in ranked games too.
@@ -50,6 +50,10 @@ const backend = {
   recover: (id, side) => {
     if (!KEY) throw { status: 401, code: 'no_account', message: 'recover_token needs LIBRARY_KEY (the web-app API key of the account that created the game)' };
     return api(`/${enc(id)}/recover`, { method: 'POST', body: { side }, key: KEY }).then(note);
+  },
+  links: (id) => {
+    if (!KEY) throw { status: 401, code: 'no_account', message: 'get_links needs LIBRARY_KEY (the web-app API key of the account that created the game)' };
+    return api(`/${enc(id)}/links`, { key: KEY }).then(note);
   },
   get: (id, token) => api(`/${enc(id)}`, { token, key: token ? BOT_KEY : '' }).then((s) => (token ? note(s) : s)),
   wait: (id, since, token) => api(`/${enc(id)}/wait?since=${since}`, { token, key: token ? BOT_KEY : '' }).then((s) => (token ? note(s) : s)),
