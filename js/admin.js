@@ -130,7 +130,8 @@ function flagsHtml(r) {
 function resultHtml(r) {
   if (r.status === 'ongoing') {
     const c = r.connected;
-    return `${badge('ongoing', 'live')} <span class="muted">${c ? `${c.white ? '●' : '○'}${c.black ? '●' : '○'}` : ''}</span>`;
+    const p = r.paused ? ` ${badge('paused', 'warn')}` : '';
+    return `${badge('ongoing', 'live')}${p} <span class="muted">${c ? `${c.white ? '●' : '○'}${c.black ? '●' : '○'}` : ''}</span>`;
   }
   return `<b>${esc(r.result === '*' ? '—' : r.result.replace('1/2-1/2', '½-½'))}</b> <span class="muted">${esc(endText(r.status, r.reason))}</span>`;
 }
@@ -139,6 +140,9 @@ function gameActions(r) {
   const b = [btn(r.voided ? 'unvoid' : 'void', r.voided ? 'undo-2' : 'ban', r.voided ? 'Restore: count it again' : 'Void: keep it, but drop it from ratings and stats')];
   if (r.status === 'ongoing') {
     b.push(btn('token', 'key-round', 'New token for White', 'data-side="white"', 'W'), btn('token', 'key-round', 'New token for Black', 'data-side="black"', 'B'));
+    b.push(r.paused
+      ? btn('resume', 'play', `Resume: time runs again from where it stood (paused ${fmtDate(r.paused.at)}${r.paused.by ? ` by @${r.paused.by}` : ''})`)
+      : btn('pause', 'pause', 'Pause (technical pause): stop all timers and moves until resumed'));
     b.push(btn('abort', 'x', 'Abort (no result)'));
   } else b.push(btn('delete', 'trash-2', 'Delete for good'));
   return `<div class="acts">${b.join('')}</div>`;
@@ -200,6 +204,8 @@ $('#games-table').on('click', 'button[data-act]', async (e) => {
   try {
     if (act === 'void' || act === 'unvoid') {
       await bot(`games/${id}/void`, { method: 'POST', body: { voided: act === 'void' } });
+    } else if (act === 'pause' || act === 'resume') {
+      await bot(`games/${id}/pause`, { method: 'POST', body: { paused: act === 'pause' } });
     } else if (act === 'abort') {
       if (!(await confirmDialog(`Abort game ${id}? It ends with no result for both players.`, { ok: 'Abort game' }))) return;
       await bot(`games/${id}/abort`, { method: 'POST', body: {} });

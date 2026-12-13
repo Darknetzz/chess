@@ -280,6 +280,16 @@ if (db.prepare('PRAGMA user_version').get().user_version < 19) {
     COMMIT;
   `);
 }
+if (db.prepare('PRAGMA user_version').get().user_version < 20) {
+  // Admin pause (technical pause): while paused_at is set no time runs and nobody can move; resuming shifts deadline_at/last_move_at by the pause.
+  db.exec(`
+    BEGIN;
+    ALTER TABLE games ADD COLUMN paused_at INTEGER;
+    ALTER TABLE games ADD COLUMN paused_by TEXT;
+    PRAGMA user_version = 20;
+    COMMIT;
+  `);
+}
 // Accounts that keep their games out of the public feeds (live games, recent results): Settings → API keys & account.
 db.exec('CREATE TABLE IF NOT EXISTS feed_hidden (user TEXT PRIMARY KEY COLLATE NOCASE)');
 const feedHidden = new Set(db.prepare('SELECT user FROM feed_hidden').all().map((r) => r.user.toLowerCase()));
@@ -431,7 +441,7 @@ const q = {
   get: db.prepare('SELECT * FROM games WHERE id = ?'),
   ongoing: db.prepare(`SELECT * FROM games WHERE status = 'ongoing'`),
   save: db.prepare(`UPDATE games SET moves = ?, status = ?, result = ?, reason = ?, last_move_at = ?, deadline_at = ?, white_ms = ?, black_ms = ?, joined_at = ?,
-    draw_offer = ?, takeback_offer = ?, takeback_kind = ?, casual_offer = ?, rated = ?, move_times = ? WHERE id = ?`),
+    draw_offer = ?, takeback_offer = ?, takeback_kind = ?, casual_offer = ?, rated = ?, move_times = ?, paused_at = ?, paused_by = ? WHERE id = ?`),
   focus: db.prepare('UPDATE games SET focus = ? WHERE id = ?'),
   byHash: db.prepare('SELECT id FROM games WHERE white_hash = ? OR black_hash = ? LIMIT 1'),
   setAnalysis: db.prepare('UPDATE games SET analysis = ?, rated = ? WHERE id = ?'),
@@ -500,7 +510,7 @@ function load(id) {
 /** If the server plays the side to move, ask the engine pool and play its reply. */
 function engineTurn(g, attempt = 0) {
   const r = g.row;
-  if (r.status !== 'ongoing' || r.engine_side !== g.chess.turn() || g.thinking) return;
+  if (r.status !== 'ongoing' || r.paused_at != null || r.engine_side !== g.chess.turn() || g.thinking) return;
   g.thinking = true;
   const gen = g.gen;
   // On a clock, think at most ~1/40 of the time left so the engine doesn't flag.
@@ -509,7 +519,7 @@ function engineTurn(g, attempt = 0) {
     .bestMove(g.chess.fen(), r.engine_level, left === null ? undefined : Math.max(50, Math.floor(left / 40)))
     .then((uci) => {
       g.thinking = false;
-      if (r.status !== 'ongoing') return;
+      if (r.status !== 'ongoing' || r.paused_at != null) return; // paused meanwhile: resuming thinks again
       if (g.gen !== gen) return engineTurn(g); // position changed (takeback) while thinking: start over
       if (!uci) throw new Error('engine returned no move');
       if (g.evaluating) {
@@ -550,7 +560,7 @@ function engineAnswer(g) {
   const resume = () => {
     const held = g.held;
     g.held = null;
-    if (r.status !== 'ongoing') return;
+    if (r.status !== 'ongoing' || r.paused_at != null) return;
     if (held && held.gen === g.gen) {
       try {
         applyMove(g, held.uci);
@@ -589,13 +599,13 @@ function engineAnswer(g) {
 
 function persist(g) {
   const r = g.row;
-  q.save.run(r.moves, r.status, r.result, r.reason, r.last_move_at, r.deadline_at, r.white_ms, r.black_ms, r.joined_at, r.draw_offer, r.takeback_offer, r.takeback_offer ? r.takeback_kind : null, r.casual_offer, r.rated, r.move_times, r.id);
+  q.save.run(r.moves, r.status, r.result, r.reason, r.last_move_at, r.deadline_at, r.white_ms, r.black_ms, r.joined_at, r.draw_offer, r.takeback_offer, r.takeback_offer ? r.takeback_kind : null, r.casual_offer, r.rated, r.move_times, r.paused_at, r.paused_by, r.id);
 }
 
 function finish(g, status, result, reason) {
   const turn = g.chess.turn();
   if (clockRunning(g)) g.row[`${SIDE[turn]}_ms`] = timeLeft(g, turn); // freeze the running clock
-  Object.assign(g.row, { status, result, reason, deadline_at: null, draw_offer: null, takeback_offer: null, casual_offer: null });
+  Object.assign(g.row, { status, result, reason, deadline_at: null, draw_offer: null, takeback_offer: null, casual_offer: null, paused_at: null, paused_by: null });
   clearTimeout(g.timer);
   live.delete(g.row.id);
   liveScans.delete(g.row.id);
@@ -628,16 +638,18 @@ function timeLeft(g, c, now = Date.now()) {
   const r = g.row;
   if (!isClock(r)) return null;
   const banked = r[`${SIDE[c]}_ms`];
+  if (r.paused_at != null) now = r.paused_at; // a paused clock stands still
   return clockRunning(g) && c === g.chess.turn() ? Math.max(0, banked - (now - r.last_move_at)) : banked;
 }
 function schedule(g) {
   clearTimeout(g.timer);
-  if (g.row.status !== 'ongoing') return;
+  if (g.row.status !== 'ongoing' || g.row.paused_at != null) return;
   g.timer = setTimeout(() => onDeadline(g), Math.max(0, g.row.deadline_at - Date.now()));
   g.timer.unref();
 }
 
 function onDeadline(g) {
+  if (g.row.paused_at != null) return;
   if (g.row.status !== 'ongoing' || Date.now() < g.row.deadline_at) return schedule(g);
   const loser = g.chess.turn();
   if (firstMovePhase(g)) finish(g, 'aborted', '*', g.row.joined_at == null ? 'not_joined' : `${SIDE[loser]}_no_first_move`);
@@ -738,6 +750,8 @@ function state(g) {
     last_move_at: r.last_move_at,
     joined_at: r.joined_at,
     deadline_at: r.deadline_at,
+    // Paused by an admin: no moves or takebacks, no time runs (deadline_at and the clocks stand still) until resumed.
+    paused: r.paused_at != null ? { at: r.paused_at, by: r.paused_by || null } : null,
   };
 }
 
@@ -819,6 +833,10 @@ function needGame(id) {
 
 function needOngoing(g) {
   if (g.row.status !== 'ongoing') throw err(409, 'game_over', `Game is over (${g.row.status}, ${g.row.result})`);
+}
+/** Moves and takebacks wait while an admin has the game paused. */
+function needUnpaused(g) {
+  if (g.row.paused_at != null) throw err(409, 'paused', 'The game is paused by an admin: no moves until it is resumed');
 }
 
 // ---------- custom start positions ----------
@@ -1463,6 +1481,7 @@ function applyMove(g, uci) {
       legal_moves: legal,
     });
   }
+  needUnpaused(g);
   const now = Date.now();
   const r = g.row;
   if (now >= r.deadline_at) {
@@ -1604,6 +1623,7 @@ function reopen(g, body) {
 function takeback(g, body) {
   if (g.row.status !== 'ongoing') return reopen(g, body);
   const side = actor(g, body);
+  needUnpaused(g);
   needAction('takeback', body.action);
   const r = g.row;
   const other = side === 'w' ? 'b' : 'w';
@@ -2424,6 +2444,7 @@ function adminRow(row, deltas) {
     move_time_ms: r.move_time_ms,
     creator: r.creator || null, mcp: r.mcp === 1, agent: r.agent === 1,
     connected: g ? { white: connected(g, 'w'), black: connected(g, 'b') } : null,
+    paused: r.paused_at != null ? { at: r.paused_at, by: r.paused_by || null } : null,
     created_at: r.created_at, last_move_at: r.last_move_at,
   };
 }
@@ -2507,6 +2528,31 @@ function adminAbort(g) {
   wake(g);
 }
 
+/** Pause (technical pause) or resume an ongoing game. Resuming moves every running deadline on by the length of the pause. */
+function adminPause(g, paused, admin) {
+  if (typeof paused !== 'boolean') throw err(400, 'invalid_paused', '"paused" must be true or false');
+  needOngoing(g);
+  const r = g.row;
+  if (paused === (r.paused_at != null)) throw err(409, paused ? 'already_paused' : 'not_paused', paused ? 'The game is already paused' : 'The game is not paused');
+  const now = Date.now();
+  if (paused) {
+    Object.assign(r, { paused_at: now, paused_by: admin });
+    clearTimeout(g.timer);
+  } else {
+    const d = now - r.paused_at;
+    if (r.deadline_at != null) r.deadline_at += d;
+    if (r.last_move_at != null) r.last_move_at += d; // clocks and think times leave the pause out
+    Object.assign(r, { paused_at: null, paused_by: null });
+    schedule(g);
+  }
+  persist(g);
+  wake(g);
+  if (!paused) {
+    engineTurn(g);
+    engineAnswer(g);
+  }
+}
+
 /** Delete a finished game for good (an ongoing one must be aborted first). */
 function adminDelete(g) {
   if (g.row.status === 'ongoing') throw err(409, 'ongoing', 'Abort the game before deleting it');
@@ -2523,7 +2569,7 @@ function adminVoid(g, voided) {
   if (g.row.status === 'ongoing') wake(g);
 }
 
-const ADMIN_ROUTE = /^\/api\/games\/admin\/(?:(overview|games|players|ratings|settings|log)|games\/([A-Za-z0-9]{10})(?:\/(void|abort|token))?)\/?$/;
+const ADMIN_ROUTE = /^\/api\/games\/admin\/(?:(overview|games|players|ratings|settings|log)|games\/([A-Za-z0-9]{10})(?:\/(void|abort|token|pause))?)\/?$/;
 
 // Fair play: GET anticheat (list), GET anticheat/<game>, POST anticheat/<game>/scan, POST anticheat/<game>/review {side, review, note},
 // POST anticheat/<game>/live (engine scan of an ongoing game so far), GET anticheat/player/<user>.
@@ -2606,6 +2652,9 @@ async function handleAdmin(req, res, url) {
   if (action === 'abort') {
     adminAbort(g);
     audit(admin, 'game.abort', id, who(g.row));
+  } else if (action === 'pause') {
+    adminPause(g, body.paused, admin);
+    audit(admin, body.paused ? 'game.pause' : 'game.resume', id, who(g.row));
   } else {
     adminVoid(g, body.voided);
     audit(admin, body.voided ? 'game.void' : 'game.unvoid', id, `${who(g.row)}, ${g.row.result}`);
@@ -2720,7 +2769,7 @@ server.requestTimeout = cfg.wait_ms + 30_000;
 // ---------- startup: restore live games; don't punish bots for our downtime ----------
 const now = Date.now();
 for (const row of q.ongoing.all()) {
-  if (row.deadline_at < now) {
+  if (row.paused_at == null && row.deadline_at < now) {
     // Clock games: the side to move keeps the time it had at its last move; first moves get a fresh limit.
     const chess = replay(row);
     const ply = chess.history().length - (row.start_ply || 0);

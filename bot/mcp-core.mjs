@@ -25,7 +25,7 @@ const CACHE = { ttlMs: 3_600_000, cacheScope: 'public' };
 const BASE_INSTRUCTIONS = `Chess games refereed by a server. create_game returns a game_id and one secret token per side you control.
 Loop: get_board with your token tells you your side ("you"). If it is your turn, make_move (UCI, e.g. e2e4, e7e8q).
 Otherwise call get_board with wait_since_ply = the current ply; it returns when the opponent moves (or after ~25 s unchanged).
-Time: nothing counts down until both sides are connected (aborted after 24 h if they never are). Then each side has first_move_ms (30 min) for its first move, else the game is aborted. After that, per-move games give every move move_time_ms; clock games ("clock" set) give each side initial_ms plus increment_ms per move. Running out loses on time. Stop when status is no longer "ongoing", unless a takeback reopens it: in games created here, a game that ended by mate, stalemate, draw or resignation can be reopened by either side with takeback request (no consent needed; the user can do it from the game-over dialog). If the user wants to go back after the end, check get_board again or reopen it yourself when asked.
+Time: nothing counts down until both sides are connected (aborted after 24 h if they never are). Then each side has first_move_ms (30 min) for its first move, else the game is aborted. After that, per-move games give every move move_time_ms; clock games ("clock" set) give each side initial_ms plus increment_ms per move. Running out loses on time. An admin may pause a game ("paused" in get_board): time stands still and nobody can move or take back until it is resumed, so keep waiting with get_board. Stop when status is no longer "ongoing", unless a takeback reopens it: in games created here, a game that ended by mate, stalemate, draw or resignation can be reopened by either side with takeback request (no consent needed; the user can do it from the game-over dialog). If the user wants to go back after the end, check get_board again or reopen it yourself when asked.
 Every tool that takes game_id also works with just your token. list_games shows ongoing games used through this server.
 Lost a token (e.g. an earlier chat ended)? recover_token with game_id and side gives a new token for a side of an ongoing game created with the same web-app account (the server's default key, or your X-Api-Key header); list_games marks those games "recoverable". The old token of that side stops working, so recover only the side you play: with human_side games, never the user's side.
 To play against another agent (e.g. a second AI in the same chat): create_game with agent_side; you get your token plus other_token for the other agent, which then plays under its own account. Don't create a game with both tokens and hand one over: both sides would count as your account.
@@ -455,10 +455,11 @@ export function describe(s, link) {
   const lines = [];
   const who = s.you ? `; you are ${s.you}` : '';
   if (s.status === 'ongoing') {
-    const left = s.deadline_at ? Math.max(0, Math.round((s.deadline_at - Date.now()) / 1000)) : null;
+    const left = s.deadline_at ? Math.max(0, Math.round((s.deadline_at - (s.paused?.at ?? Date.now())) / 1000)) : null;
     const yours = s.you ? (s.you === s.turn ? ' (YOUR MOVE)' : ' (opponent to move)') : '';
     const time = left === null ? '' : s.clock && played(s) >= 2 ? `, ${left}s on ${s.turn}'s clock` : `, ${left}s left for this move`;
     lines.push(`Game ${s.game_id}: ply ${s.ply}, ${s.turn} to move${yours}${who}${s.in_check ? ', in check' : ''}${time}.`);
+    if (s.paused) lines.push(`PAUSED by an admin${s.paused.by ? ` (${s.paused.by})` : ''}: no moves until it is resumed; time stands still. Keep waiting with wait_since_ply.`);
   } else {
     lines.push(`Game ${s.game_id} is over: ${s.status} ${s.result}${s.reason ? ` (${s.reason})` : ''}${s.winner ? `, ${s.winner} wins` : ''}${who}.`);
   }

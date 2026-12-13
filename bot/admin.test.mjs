@@ -115,6 +115,33 @@ test('"unrated" says why a game does not count: a guest side until it logs in, c
 
 });
 
+test('pause freezes the deadline and blocks moves until resumed; resume shifts the deadline by the pause', async () => {
+  const { data: g } = await rest('', { method: 'POST', body: { move_time_ms: 5000 } });
+  await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.white_token, move: 'e2e4' } });
+  const m = await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.black_token, move: 'e7e5' } });
+  assert.equal((await rest(`/admin/games/${g.game_id}/pause`, { method: 'POST', body: { paused: true }, user: 'alice' })).status, 403);
+  const p = await rest(`/admin/games/${g.game_id}/pause`, { method: 'POST', body: { paused: true }, user: 'boss' });
+  assert.equal(p.status, 200);
+  assert.equal(p.data.paused.by, 'boss');
+  assert.equal((await rest(`/admin/games/${g.game_id}/pause`, { method: 'POST', body: { paused: true }, user: 'boss' })).data.error, 'already_paused');
+  const s = (await rest(`/${g.game_id}`)).data;
+  assert.equal(s.paused.by, 'boss');
+  const mv = await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.white_token, move: 'g1f3' } });
+  assert.equal(mv.data.error, 'paused');
+  const tb = await rest(`/${g.game_id}/takeback`, { method: 'POST', body: { token: g.black_token, action: 'request' } });
+  assert.equal(tb.data.error, 'paused');
+  await new Promise((r) => setTimeout(r, 6000)); // past the 5 s move limit: no timeout while paused
+  assert.equal((await rest(`/${g.game_id}`)).data.status, 'ongoing');
+  const r = await rest(`/admin/games/${g.game_id}/pause`, { method: 'POST', body: { paused: false }, user: 'boss' });
+  assert.equal(r.data.paused, null);
+  const after = (await rest(`/${g.game_id}`)).data;
+  assert.ok(after.deadline_at - after.server_now > 3000, 'the move limit left before the pause is kept');
+  assert.equal((await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.white_token, move: 'g1f3' } })).data.ply, 3);
+  assert.ok(m.data.deadline_at < after.deadline_at);
+  const log = (await rest('/admin/log', { user: 'boss' })).data.entries.map((e) => e.action);
+  assert.ok(log.includes('game.pause') && log.includes('game.resume'));
+});
+
 test('abort ends an ongoing game at any point; delete removes finished games only', async () => {
   const { data: g } = await rest('', { method: 'POST', body: {} });
   await rest(`/${g.game_id}/move`, { method: 'POST', body: { token: g.white_token, move: 'e2e4' } });
