@@ -68,6 +68,57 @@ $('.admin-tabs').on('click', '[role=tab]', (e) => showTab(e.currentTarget.datase
 
 const tables = {};
 
+// ---------- view preferences (saved to the admin's account) ----------
+// Filter fields (not the free-text ones) and each table's page length and sort order, as a flat object: admin.php?a=prefs.
+const PREF_FIELDS = ['g-status', 'g-type', 'g-voided', 'g-outcome', 'r-kind', 'f-view', 'f-min', 'f-max'];
+let prefs = {};
+let prefsTimer = null;
+function savePrefs(keepalive = false) {
+  clearTimeout(prefsTimer);
+  prefsTimer = null;
+  return fetch(new URL('admin.php?a=prefs', API), {
+    method: 'POST', credentials: 'same-origin', keepalive,
+    headers: { 'X-Requested-With': 'chess', 'Content-Type': 'application/json' },
+    body: JSON.stringify(prefs),
+  }).catch(() => {});
+}
+function setPref(k, v) {
+  if (prefs[k] === v) return;
+  prefs[k] = v;
+  clearTimeout(prefsTimer);
+  prefsTimer = setTimeout(savePrefs, 400);
+}
+addEventListener('pagehide', () => prefsTimer && savePrefs(true));
+function applyFieldPrefs() {
+  for (const id of PREF_FIELDS) {
+    const v = prefs[id];
+    if (typeof v !== 'string') continue;
+    const el = document.getElementById(id);
+    if (el.tagName !== 'SELECT' || [...el.options].some((o) => o.value === v)) el.value = v;
+  }
+  syncOutcome(); // win / loss need an account, which isn't kept
+}
+$(PREF_FIELDS.map((id) => `#${id}`).join(', ')).on('change', (e) => setPref(e.target.id, e.target.value));
+/** DataTable options with the saved page length and sort order; track() keeps them saved when they change. */
+function tablePrefs(name, { pageLength, order, lengthMenu = [10, 25, 50, 100], columns }) {
+  const len = prefs[`${name}.len`];
+  const saved = typeof prefs[`${name}.order`] === 'string'
+    ? prefs[`${name}.order`].split(',').map((p) => p.split(':')).map(([c, d]) => [Number(c), d])
+      .filter(([c, d]) => Number.isInteger(c) && columns[c] && columns[c].orderable !== false && (d === 'asc' || d === 'desc'))
+    : [];
+  return {
+    pageLength: lengthMenu.includes(len) ? len : pageLength,
+    lengthMenu,
+    order: saved.length ? saved : order,
+    columns,
+  };
+}
+function track(name, t) {
+  t.on('length.dt', (e, s, len) => setPref(`${name}.len`, len));
+  t.on('order.dt', () => setPref(`${name}.order`, t.order().map(([c, d]) => `${c}:${d}`).join(',').slice(0, 64)));
+  return t;
+}
+
 // ---------- overview ----------
 loaders.overview = async () => {
   try {
@@ -170,12 +221,9 @@ function gameActions(r) {
 
 const GAME_ORDER = ['created', 'last', null, null, null, 'ply', null, null];
 loaders.games = () => {
-  tables.games = new DataTable('#games-table', {
+  tables.games = track('games', new DataTable('#games-table', {
     serverSide: true,
     processing: true,
-    pageLength: 50,
-    lengthMenu: [25, 50, 100, 250, 500],
-    order: [[0, 'desc']],
     searchDelay: 350,
     language: { search: 'Search id / name / account:' },
     rowId: 'game_id',
@@ -192,7 +240,7 @@ loaders.games = () => {
         fail(e);
       });
     },
-    columns: [
+    ...tablePrefs('games', { pageLength: 50, lengthMenu: [25, 50, 100, 250, 500], order: [[0, 'desc']], columns: [
       { title: 'Game', data: 'game_id', render: (id, t, r) => `<a href="${ROOT}?game=${id}" target="_blank" rel="noopener" class="mono">${id}</a><br><span class="muted">${fmtDate(r.created_at)}</span>` },
       { title: 'Last move', data: 'last_move_at', render: (v) => (v ? `<span class="muted" title="${esc(fmtDate(v))}">${esc(ago(v))}</span>` : '<span class="muted">—</span>') },
       { title: 'White', data: 'white', orderable: false, render: (v, t, r) => sideHtml(r, 'w') },
@@ -201,9 +249,9 @@ loaders.games = () => {
       { title: 'Moves', data: 'ply', className: 'dt-right', render: (p) => Math.ceil(p / 2) },
       { title: 'Flags', data: null, orderable: false, render: (v, t, r) => `${flagsHtml(r)}<br><span class="muted">${r.clock ? `${r.clock.initial_ms / 60000}+${r.clock.increment_ms / 1000}` : `${fmtMs(r.move_time_ms)}/move`}${r.creator ? ` · by @${esc(r.creator)}` : ''}</span>` },
       { title: '', data: null, orderable: false, className: 'dt-right', render: (v, t, r) => gameActions(r) },
-    ],
+    ] }),
     createdRow: (row, r) => row.classList.toggle('voided', r.voided),
-  });
+  }));
 };
 const reloadGames = () => tables.games?.ajax.reload(null, false);
 $('#g-status, #g-type, #g-voided, #g-outcome').on('change', reloadGames);
@@ -280,11 +328,9 @@ loaders.ratings = async () => {
     return fail(e);
   }
   if (!tables.ratings) {
-    tables.ratings = new DataTable('#ratings-table', {
+    tables.ratings = track('ratings', new DataTable('#ratings-table', {
       data: [],
-      pageLength: 50,
-      order: [[0, 'asc']],
-      columns: [
+      ...tablePrefs('ratings', { pageLength: 50, order: [[0, 'asc']], columns: [
         { title: '#', data: 'rank', className: 'dt-right' },
         { title: 'Player', data: 'user', render: (u) => userLink(u) },
         { title: 'Rating', data: 'rating', className: 'dt-right', render: (v) => `<b>${v}</b>` },
@@ -295,8 +341,8 @@ loaders.ratings = async () => {
         { title: 'L', data: 'losses', className: 'dt-right' },
         { title: 'Score', data: null, className: 'dt-right', render: (v, t, r) => `${Math.round(((r.wins + r.draws / 2) / r.games) * 100)}%` },
         { title: '', data: 'user', orderable: false, className: 'dt-right', render: (u) => `<div class="acts">${btn('games', 'history', `Games of ${u}`)}</div>` },
-      ],
-    });
+      ] }),
+    }));
   }
   fillRatings();
 };
@@ -353,12 +399,10 @@ function fairActions(r) {
 }
 loaders.fairplay = () => {
   if (!tables.fairplay) {
-    tables.fairplay = new DataTable('#fair-table', {
+    tables.fairplay = track('fairplay', new DataTable('#fair-table', {
       data: [],
-      pageLength: 50,
-      order: [[0, 'desc']],
       rowId: (r) => `${r.game_id}-${r.side}`,
-      columns: [
+      ...tablePrefs('fairplay', { pageLength: 50, order: [[0, 'desc']], columns: [
         { title: 'Scanned', data: 'updated_at', render: (v, t) => (t === 'display' ? `<span class="muted">${fmtDate(v)}</span>` : v) },
         { title: 'Game', data: 'game_id', render: (id, t, r) => `<a href="${ROOT}?game=${id}" target="_blank" rel="noopener" class="mono">${id}</a><br><span class="muted">${esc(r.result ?? '')}</span>${r.voided ? ` ${badge('voided', 'bad')}` : r.rated ? ` ${badge('rated')}` : ''}` },
         { title: 'Player', data: null, orderable: false, render: (v, t, r) => fairPlayer(r) },
@@ -368,8 +412,8 @@ loaders.fairplay = () => {
         { title: th('Think time', FAIR_TIPS.think), data: null, className: 'dt-left', render: (v, t, r) => (t === 'display' ? twoLines(fairThink(r), fairVar(r)) : r.times?.mean_ms ?? -1) },
         { title: th('Left tab', FAIR_TIPS.away), data: null, className: 'dt-left', render: (v, t, r) => (t === 'display' ? twoLines(fairAway(r), fairAwayShare(r)) : r.focus?.away_share ?? -1) },
         { title: '', data: null, orderable: false, className: 'dt-right', render: (v, t, r) => fairActions(r) },
-      ],
-    });
+      ] }),
+    }));
   }
   return reloadFair();
 };
@@ -479,11 +523,9 @@ loaders.users = async () => {
   // Usernames still on games but without an account (deleted accounts).
   for (const p of players) if (!known.has(p.user.toLowerCase())) rows.push({ id: null, username: p.user, name: null, online: p, created_at: null, last_seen: null, saved_games: 0, api_keys: 0, avatar: 0 });
   if (!tables.users) {
-    tables.users = new DataTable('#users-table', {
+    tables.users = track('users', new DataTable('#users-table', {
       data: [],
-      pageLength: 50,
-      order: [[2, 'desc']],
-      columns: [
+      ...tablePrefs('users', { pageLength: 50, order: [[2, 'desc']], columns: [
         { title: 'Account', data: 'username', className: 'u-acc', render: (u, t, r) => (t !== 'display' ? u : `<div class="u-acc-in">${avatarHtml({ user: r.id === null ? null : u, name: u }, 'sm')}${userLink(u)}${userBadges(r)}</div>`) },
         { title: 'Name', data: 'name', className: 'u-name', render: (v, t) => (t !== 'display' ? v ?? '' : v ? esc(v) : '<span class="muted">—</span>') },
         { title: 'Joined', data: 'created_at', render: (v, t) => (t === 'display' ? fmtDay(v && v * 1000) : v ?? 0) },
@@ -495,8 +537,8 @@ loaders.users = async () => {
         { title: 'Saved', data: 'saved_games', className: 'dt-right' },
         { title: 'Keys', data: 'api_keys', className: 'dt-right', render: (v, t) => (t === 'display' ? (v ? `${icon('key-round')} ${v}` : '') : v) },
         { title: '', data: null, orderable: false, className: 'dt-right', render: (v, t, r) => userActions(r) },
-      ],
-    });
+      ] }),
+    }));
   }
   tables.users.clear().rows.add(rows).draw();
 };
@@ -758,19 +800,17 @@ loaders.log = async () => {
   }
   const rows = [...web.entries.map((e) => ({ ...e, src: 'web app' })), ...botLog.entries.map((e) => ({ ...e, src: 'bot service' }))].sort((a, b) => b.ts - a.ts);
   if (!tables.log) {
-    tables.log = new DataTable('#audit-table', {
+    tables.log = track('log', new DataTable('#audit-table', {
       data: [],
-      pageLength: 25,
-      order: [[0, 'desc']],
-      columns: [
+      ...tablePrefs('log', { pageLength: 25, order: [[0, 'desc']], columns: [
         { title: 'When', data: 'ts', render: (v, t) => (t === 'display' ? fmtDate(v) : v) },
         { title: 'Admin', data: 'admin', render: (v) => esc(v) },
         { title: 'Action', data: 'action', render: (v) => `<code>${esc(v)}</code>` },
         { title: 'Target', data: 'target', render: (v, t, r) => (r.action.startsWith('game.') && r.action !== 'game.delete' ? `<a href="${ROOT}?game=${esc(v)}" target="_blank" rel="noopener" class="mono">${esc(v)}</a>` : esc(v)) },
         { title: 'Detail', data: 'detail', render: (v) => esc(v) },
         { title: 'Where', data: 'src', render: (v) => `<span class="muted">${esc(v)}</span>` },
-      ],
-    });
+      ] }),
+    }));
   }
   tables.log.clear().rows.add(rows).draw();
   const pad = (n) => String(n).padStart(2, '0');
@@ -850,6 +890,8 @@ const nav = initNav({
     return;
   }
   me = user.username.toLowerCase();
+  prefs = await php('prefs').catch(() => ({}));
+  applyFieldPrefs();
   $('#admin-app').prop('hidden', false);
   // ?edit=<username>: from Edit on a profile card on the main page.
   const edit = new URLSearchParams(location.search).get('edit');

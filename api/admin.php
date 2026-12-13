@@ -95,6 +95,11 @@ if (method() === 'GET') {
             respond(user_view($r));
         case 'settings':
             respond(settings_view());
+        // This admin's view preferences (filters, page lengths, sort orders); the page owns the schema.
+        case 'prefs':
+            $st = $pdo->prepare('SELECT admin_prefs FROM users WHERE id = ?');
+            $st->execute([$uid]);
+            respond(json_decode((string)$st->fetchColumn(), true) ?: new stdClass());
         default:
             fail(404, 'Unknown action');
     }
@@ -231,6 +236,19 @@ switch ($action) {
             audit($admin, 'setting', 'REGISTRATION_OPEN', $v === null ? 'env' : ($v ? 'open' : 'closed'));
         }
         respond(settings_view());
+
+    // Replaces this admin's view preferences: a flat object of short scalars. Not audited (personal view state).
+    case 'prefs':
+        if (count($in) > 64) fail(400, 'Too many preferences');
+        $clean = [];
+        foreach ($in as $k => $v) {
+            if (!is_string($k) || !preg_match('/^[a-z][A-Za-z0-9.-]{0,39}$/', $k)) fail(400, 'Invalid preference key');
+            if (!is_scalar($v) && $v !== null) fail(400, "Preference $k must be a scalar");
+            if (is_string($v) && strlen($v) > 64) fail(400, "Preference $k too long");
+            $clean[$k] = $v;
+        }
+        $pdo->prepare('UPDATE users SET admin_prefs = ? WHERE id = ?')->execute([json_encode((object)$clean), $uid]);
+        respond((object)$clean);
 
     default:
         fail(404, 'Unknown action');

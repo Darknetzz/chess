@@ -57,7 +57,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 const USERNAME_RE = '/^[A-Za-z0-9_-]{3,24}$/';
 const DISPLAY_NAME_MAX = 40; // same cap as the bot service's player names (NAME_MAX)
 
@@ -182,6 +182,11 @@ function migrate(PDO $pdo): void
         INSERT INTO api_keys (user_id, label, key_hash, created_at) SELECT id, 'Key', api_key_hash, created_at FROM users WHERE api_key_hash IS NOT NULL;
         UPDATE users SET api_key_hash = NULL;
         PRAGMA user_version = 9;
+        SQL);
+    // Admin page view preferences of this admin (filters, page lengths, sort orders): a flat JSON object, see admin.php?a=prefs.
+    if ($version < 10) $pdo->exec(<<<SQL
+        ALTER TABLE users ADD COLUMN admin_prefs TEXT NOT NULL DEFAULT '{}';
+        PRAGMA user_version = 10;
         SQL);
     $pdo->exec('COMMIT');
 }
