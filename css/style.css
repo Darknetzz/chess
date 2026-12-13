@@ -322,6 +322,7 @@ label:has(> input.switch) { cursor: pointer; }
 }
 .menu:popover-open { display: flex; }
 .menu button { width: 100%; justify-content: flex-start; }
+.menu button[hidden] { display: none; }
 .nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 
 button {

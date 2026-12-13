@@ -1,5 +1,5 @@
 // Top navbar shared by index.html and admin.html: Play / Stats / Admin on the left, the account menu on the right
-// (Profile, Settings, Log out; Log in for guests). Both pages carry the same header markup.
+// (Profile, Settings, Admin for admins, Log out; Log in for guests). Both pages carry the same header markup.
 /* global $ */
 import { avatarHtml, noteAvatar } from './avatar.js';
 
@@ -36,6 +36,7 @@ export function initNav({ onPlay, onStats, onProfile, onSettings, onLogout, onLo
   });
   item('#um-profile', onProfile, () => `./?player=${encodeURIComponent(user)}`);
   item('#um-settings', onSettings, './?view=settings');
+  item('#um-admin', null, 'admin.html');
   item('#logout-btn', onLogout);
   $('#login-btn').on('click', () => (onLogin ? onLogin() : (location.href = './')));
 
@@ -48,7 +49,7 @@ export function initNav({ onPlay, onStats, onProfile, onSettings, onLogout, onLo
     $('#account-name').text(user || '');
     $('#user-btn').prop('hidden', !user);
     $('#login-btn').prop('hidden', !available || !!user);
-    $('.mainnav [data-nav=admin]').prop('hidden', !u?.admin);
+    $('.mainnav [data-nav=admin], #um-admin').prop('hidden', !u?.admin);
   }
 
   return { render };
