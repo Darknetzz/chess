@@ -902,7 +902,13 @@ body.menu-open { overflow: hidden; }
 
 /* Edit dialog: one section per setting of the account (js/account-edit.js). */
 dialog.edit-dialog { width: min(560px, 94vw); }
-.edit-dialog .edit-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.edit-dialog .edit-head { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
+.edit-dialog .ed-avatar { position: relative; display: inline-flex; flex-shrink: 0; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.edit-dialog .ed-avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.edit-dialog .ed-avatar-pic { display: inline-flex; }
+.edit-dialog .ed-avatar-over { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: rgb(0 0 0 / 0.5); color: #fff; opacity: 0; transition: opacity 0.15s; }
+.edit-dialog .ed-avatar-over .icon { width: 28px; height: 28px; }
+.edit-dialog .ed-avatar:hover .ed-avatar-over, .edit-dialog .ed-avatar:focus-visible .ed-avatar-over { opacity: 1; }
 .edit-dialog .edit-head h2 { margin: 0; }
 .edit-dialog section { padding: 10px 0; border-top: 1px solid var(--border); }
 .edit-dialog h3 { margin: 0 0 6px; font-size: 14px; }

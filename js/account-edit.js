@@ -26,7 +26,7 @@ export function initAccountEdit(ops, { self = false, onChange, onClose, extra } 
   const dlg = document.createElement('dialog');
   dlg.className = 'edit-dialog';
   dlg.innerHTML = `
-    <div class="edit-head"><span class="ed-avatar"></span><h2>${self ? 'Your account' : 'Edit <span class="ed-user"></span>'}</h2></div>
+    <div class="edit-head"><button type="button" class="ed-avatar" title="Upload a new picture" aria-label="Upload a new picture"><span class="ed-avatar-pic"></span><span class="ed-avatar-over">${icon('upload')}</span></button><h2>${self ? 'Your account' : 'Edit <span class="ed-user"></span>'}</h2></div>
     <section>
       <h3>Display name</h3>
       <form class="ed-name-form edit-row">
@@ -53,7 +53,7 @@ export function initAccountEdit(ops, { self = false, onChange, onClose, extra } 
         <button type="button" class="ed-avatar-clear">${icon('image-off')}<span class="lbl">Remove</span></button>
         <input type="file" class="ed-file" accept="image/*" hidden>
       </div>
-      <p class="hint-text">The middle square of the picture is used.${self ? ' To choose the part yourself, use Upload picture on your profile.' : ''}</p>
+      <p class="hint-text">Click the picture at the top or Upload new; the middle square is used.${self ? ' To choose the part yourself, use Upload picture on your profile.' : ''}</p>
     </section>
     <section>
       <h3>Bot account</h3>
@@ -92,7 +92,7 @@ export function initAccountEdit(ops, { self = false, onChange, onClose, extra } 
 
   function renderHead() {
     noteAvatar(u.username, u.avatar);
-    $('.ed-avatar').innerHTML = avatarHtml({ name: u.username, user: u.username }, 'lg', false);
+    $('.ed-avatar-pic').innerHTML = avatarHtml({ name: u.username, user: u.username }, 'xl', false);
     $('.ed-avatar-clear').disabled = !u.avatar;
   }
 
@@ -126,6 +126,7 @@ export function initAccountEdit(ops, { self = false, onChange, onClose, extra } 
     if (ok) dlg.querySelectorAll('input[type=password]').forEach((i) => (i.value = ''));
   });
   $('.ed-upload').addEventListener('click', () => $('.ed-file').click());
+  $('.ed-avatar').addEventListener('click', () => $('.ed-file').click());
   $('.ed-file').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
