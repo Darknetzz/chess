@@ -19,7 +19,7 @@ import { enhanceSelect } from './preview-select.js';
 import { initProfile } from './profile.js';
 import { initAccountEdit } from './account-edit.js';
 import { initMenu } from './menu.js';
-import { avatarHtml, playerHtml, kindOfName, seats } from './avatar.js';
+import { avatarHtml, playerHtml, kindOfName, seats, localUser } from './avatar.js';
 import { esc, endText, ratedText, USERNAME_RE } from './util.js';
 import { initFairPlay, fairUpdate, fairMark } from './fairplay.js';
 
@@ -166,7 +166,7 @@ const idsByToken = new Map();
 function players() {
   const r = state.replay?.rec;
   if (r) {
-    const p = (name, user) => ({ name: name || '?', user: user || null, kind: kindOfName(name) });
+    const p = (name, user) => ({ name: name || '?', user: (r.mode === 'net' ? user : localUser(name, user, api.user)) || null, kind: kindOfName(name) });
     return { w: p(r.white, r.whiteUser), b: p(r.black, r.blackUser) };
   }
   if (remote) {

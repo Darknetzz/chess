@@ -3,7 +3,7 @@
 /* global $ */
 import { api } from './api.js';
 import { botApi, netStore, gameLink } from './botgame.js';
-import { avatarHtml, playerHtml, kindOfName, seats } from './avatar.js';
+import { avatarHtml, playerHtml, kindOfName, seats, localUser } from './avatar.js';
 import { esc, endText, ratedText } from './util.js';
 import { setButton } from './icons.js';
 import { gameTable } from './gametable.js';
@@ -75,7 +75,7 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
     return t === 'Ranked' ? '' : ` · ${esc(t)}`;
   };
 
-  const side = (name, user) => playerHtml({ name: name || '?', user: user || null, kind: kindOfName(name) });
+  const side = (name, user) => playerHtml({ name: name || '?', user: localUser(name, user, api.user), kind: kindOfName(name) });
   const names = (g) => ['white', 'black'].map((k) => [g.players[k].name, g.players[k].user]).flat().filter(Boolean).join(' ');
   const yourMove = (r) => r.net && r.g.turn === r.g.you;
 

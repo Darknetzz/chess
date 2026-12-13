@@ -69,6 +69,16 @@ export function seats(w, b) {
   return { w: { ...w, user: null }, b: { ...b, user: null } };
 }
 
+/**
+ * Account of a seat in a local (this browser's) game record: the saved one, else the logged-in account when the name is
+ * its username or display name (older records and analysis boards were saved without it). me = api.user.
+ */
+export function localUser(name, user, me) {
+  if (user || !name || !me) return user || null;
+  const n = String(name).toLowerCase();
+  return n === me.username.toLowerCase() || n === String(me.settings?.playerName || '').toLowerCase() ? me.username : null;
+}
+
 /** Avatar followed by the name; the name links to the profile when the player is an account. bot: a bot account (badge). */
 export function playerHtml(p, size = 'sm') {
   const name = esc(p.name || '?');

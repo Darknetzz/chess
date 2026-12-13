@@ -4,7 +4,7 @@ import { store } from './store.js';
 import { recordToPgn, parseImport, exportJson, download, today } from './pgn.js';
 import { icon } from './icons.js';
 import { confirmDialog } from './dialog.js';
-import { playerHtml, kindOfName, seats } from './avatar.js';
+import { playerHtml, kindOfName, seats, localUser } from './avatar.js';
 import { esc } from './util.js';
 import { api } from './api.js';
 import { gameTable } from './gametable.js';
@@ -14,6 +14,7 @@ const side = (name, user) => ({ name: name || '?', user: user || null, kind: kin
 function vs(g) {
   let p = { w: side(g.white, g.whiteUser), b: side(g.black, g.blackUser) };
   if (g.mode === 'net') p = seats(p.w, p.b);
+  else p = { w: { ...p.w, user: localUser(g.white, p.w.user, api.user) }, b: { ...p.b, user: localUser(g.black, p.b.user, api.user) } };
   return `${playerHtml(p.w)} <span class="muted">vs</span> ${playerHtml(p.b)}`;
 }
 const RESULT_TEXT = { '1-0': '1–0', '0-1': '0–1', '1/2-1/2': '½–½', '*': 'in progress' };
