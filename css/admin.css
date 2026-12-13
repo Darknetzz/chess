@@ -71,13 +71,14 @@ div.dt-container div.dt-processing { background: var(--panel); border: 1px solid
 table.settings-table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
 table.settings-table td { overflow-wrap: anywhere; }
 table.settings-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-table.settings-table tr.s-group th { color: var(--text); font-size: 15px; padding: 20px 8px 6px; }
-table.settings-table tbody tr.s-group:first-child th { padding-top: 10px; }
+table.settings-table tr.s-group th { color: color-mix(in srgb, var(--accent) 55%, var(--text)); font-weight: 700; background: color-mix(in srgb, var(--accent) 14%, transparent); font-size: 15px; padding: 8px; border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+table.settings-table tbody tr.s-group:not(:first-child) th { border-top: 18px solid var(--panel); }
+table.settings-table tr.s-cols th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; padding: 6px 8px 4px; }
 table.settings-table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 /* Same column widths in both tables (editable and read-only), so they line up. */
-table.settings-table th:nth-child(2) { width: 16%; }
-table.settings-table th:nth-child(3) { width: 12%; }
-table.settings-table th:nth-child(4) { width: 280px; }
+table.settings-table col.c-env { width: 16%; }
+table.settings-table col.c-now { width: 12%; }
+table.settings-table col.c-edit { width: 280px; }
 .s-edit { align-items: center; }
 .s-edit .s-input:disabled { opacity: 0.6; cursor: not-allowed; }
 .s-edit .s-input { width: 160px; padding: 4px 6px; }

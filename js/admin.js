@@ -564,6 +564,10 @@ function renderSettings(s) {
   $('#s-admins').html([...s.admins_env.map((a) => badge(`${a} (env)`, 'ok')), ...s.admins_granted.map((a) => badge(a, 'ok'))].join(' ') || '—');
 }
 
+const SETTINGS_COLS = '<tr class="s-cols"><th>Setting</th><th>Env</th><th>In use</th><th>Override</th></tr>';
+/** Same column widths in both tables (table-layout: fixed takes them from here, not from a group row). */
+const SETTINGS_COLGROUP = '<colgroup><col><col class="c-env"><col class="c-now"><col class="c-edit"></colgroup>';
+
 /** Bot service settings: one row per env var, with its env value, the override and the value in use. */
 function renderBotSettings(v) {
   let prevGroup = null;
@@ -585,14 +589,16 @@ function renderBotSettings(v) {
       edit = `<input class="s-input" ${d.kind === 'int' ? `type="number" min="${d.min}" max="${d.max}"` : ''} value="${esc(val)}" placeholder="${esc(d.kind === 'int' ? `${d.min}–${d.max}` : 'comma-separated')}">`;
     }
     const reset = d.override !== null ? btn('s-env', 'undo-2', 'Use env: drop the override') : '';
-    const head = d.group && d.group !== prevGroup ? `<tr class="s-group"><th colspan="4">${esc(d.group)}</th></tr>` : '';
+    const head = d.group && d.group !== prevGroup ? `<tr class="s-group"><th colspan="4">${esc(d.group)}</th></tr>${SETTINGS_COLS}` : '';
     prevGroup = d.group;
     const label = d.group === 'Fair play' ? d.label.replace(/^Fair play: /, '') : d.label;
     return `${head}<tr data-key="${d.key}" data-kind="${d.kind}"><td><code>${d.env}</code><br><span class="muted">${esc(label)}</span></td>
       <td class="muted">${esc(envText)}</td><td>${now}</td><td><div class="acts s-edit">${edit}${reset}</div></td></tr>`;
   });
-  $('#bot-settings').html(`<thead><tr><th>Setting</th><th>Env</th><th>In use</th><th>Override</th></tr></thead><tbody>${rows.join('')}</tbody>`);
-  $('#bot-readonly').html(`<thead><tr><th>Setting</th><th>Env</th><th>In use</th><th>Override</th></tr></thead><tbody>${v.readonly.map((r) => `<tr>
+  // Grouped settings repeat the column headers under each group header instead of one thead.
+  const thead = v.settings[0]?.group ? '' : `<thead>${SETTINGS_COLS}</thead>`;
+  $('#bot-settings').html(`${SETTINGS_COLGROUP}${thead}<tbody>${rows.join('')}</tbody>`);
+  $('#bot-readonly').html(`${SETTINGS_COLGROUP}<thead>${SETTINGS_COLS}</thead><tbody>${v.readonly.map((r) => `<tr>
     <td><code>${r.env}</code><br><span class="muted">${esc(r.why)}</span></td><td class="muted">${esc(r.value || 'unset')}</td><td><b>${esc(r.value || '—')}</b></td>
     <td><div class="acts s-edit"><input class="s-input" value="${esc(r.value || '')}" disabled title="Set in the env, not here"></div></td></tr>`).join('')}</tbody>`);
 }
