@@ -130,10 +130,18 @@
           <button type="button" id="f-reload"><i data-icon="rotate-ccw"></i><span class="lbl">Reload</span></button>
         </div>
         <p id="f-stats" class="hint-text"></p>
-        <p class="hint-text">Every finished human game is compared with Stockfish after it ends: <b>top 1</b> = share of moves that were the engine's first choice,
-          <b>ACPL</b> = average centipawn loss, plus how even the think times were and how long the player left the tab while on move.
-          The score (0–100) only says where to look: strong players can score high in short or one-sided games. Clear or confirm each flag; voiding and bans stay manual.
-          Settings: <code>ANTICHEAT_*</code> under Settings.</p>
+        <details class="fp-help hint-text" open>
+          <summary>How to read this</summary>
+          <p>Every finished human game is compared with Stockfish after it ends.</p>
+          <dl>
+            <dt>Score</dt><dd>0–100, built from the values below; a game is flagged from the threshold above. It only says where to look: strong players can score high in short or one-sided games.</dd>
+            <dt>Engine match</dt><dd><b>best move</b> = share of moves that were the engine's first choice (<em>top 1</em>); <b>top 3</b> = share in its three best.</dd>
+            <dt>Avg loss</dt><dd><b>ACPL</b>, average centipawn loss per move: lower = closer to the engine.</dd>
+            <dt>Think time</dt><dd>Average per move; <b>variation</b> = spread ÷ average. Very even think times are suspicious.</dd>
+            <dt>Left tab</dt><dd>How often and how long the player left the tab while on move, and the share of their think time.</dd>
+          </dl>
+          <p>Values in <span class="fp-hot">orange</span> add to the score. Clear or confirm each flag; voiding and bans stay manual. Settings: <code>ANTICHEAT_*</code> under Settings.</p>
+        </details>
         <table id="fair-table" class="display compact" style="width:100%"></table>
       </section>
 

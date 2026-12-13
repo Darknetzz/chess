@@ -95,4 +95,34 @@ a.btn-like[hidden] { display: none; }
 /* Users: avatar, name and badges on one line; badges never wrap between each other. */
 #users-table .u-acc-in { display: flex; align-items: center; gap: 6px; }
 #users-table .u-badges { display: inline-flex; gap: 4px; white-space: nowrap; }
+/* Fair play: stats chips, help, highlighted values, aligned actions, detail dialog. */
+.fp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fp-chip { padding: 2px 8px; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; white-space: nowrap; }
+.fp-chip b { color: var(--text); }
+.fp-chip.lead { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.fp-chip.warn { border-color: #d9822b; color: #b8661a; }
+.fp-chip.warn b { color: #d9822b; }
+.fp-chip.bad { border-color: #c62828; color: #c62828; }
+.fp-help { margin: 0 0 8px; }
+.fp-help summary { cursor: pointer; }
+.fp-help p { margin: 6px 0; }
+.fp-help dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 6px 0; }
+.fp-help dt { font-weight: 600; color: var(--text); }
+.fp-help dd { margin: 0; }
+.fp-hot { color: #d9822b; }
+.fp-score .muted { margin-left: 2px; }
+.acts-gap { visibility: hidden; display: inline-block; width: 30px; }
+#fair-table th > span[title], #fair-modal th[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+#fair-modal { width: min(640px, 94vw); }
+#fair-modal h3 { margin: 4px 0; font-size: 15px; }
+#fair-modal .fp-side > p { margin: 0 0 8px; }
+#fair-modal .fp-side.other { opacity: 0.65; }
+#fair-modal table.kv { margin-bottom: 8px; }
+.fp-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin: 8px 0 6px !important; }
+.fp-legend > span { white-space: nowrap; }
+.fp-moves { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 4px; }
+.fp-mv { padding: 2px 6px; border-radius: 4px; background: var(--btn); font-size: 12px; white-space: nowrap; }
+.fp-mv.fp-r1 { box-shadow: inset 3px 0 0 #d9822b; }
+.fp-mv.fp-r23 { box-shadow: inset 3px 0 0 color-mix(in srgb, #d9822b 45%, transparent); }
+.fp-mv.fp-r0 { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 60%, transparent); }
 .edit-dialog button.danger:hover:not(:disabled) { background: #c62828; border-color: #c62828; color: #fff; }

@@ -280,20 +280,40 @@ function fairPlayer(r) {
 }
 function fairScore(r) {
   if (r.status !== 'done') return `${badge(r.status, r.status === 'error' ? 'bad' : '')}${r.error ? `<br><span class="muted">${esc(r.error)}</span>` : ''}`;
-  return `${badge(String(r.score), r.flagged ? 'bad' : r.score >= 50 ? 'warn' : 'ok')}${r.review ? ` ${badge(r.review, r.review === 'confirmed' ? 'bad' : 'ok')}` : ''}`;
+  const tip = `Suspicion score ${r.score} of 100${r.flagged ? ': flagged' : ''} (flag from ${fairFlagScore})`;
+  return `<span class="fp-score" title="${tip}">${badge(String(r.score), r.flagged ? 'bad' : r.score >= 50 ? 'warn' : 'ok')}<span class="muted">/100</span></span>`
+    + `${r.review ? ` ${badge(r.review, r.review === 'confirmed' ? 'bad' : 'ok')}` : ''}`;
 }
-const fairEngine = (r) => (r.engine ? `top 1 <b>${pct(r.engine.top1)}</b>, top 3 ${pct(r.engine.top3)}<br><span class="muted">ACPL ${r.engine.acpl ?? '—'} over ${r.engine.moves_scored} moves</span>` : '—');
-const fairTimes = (r) => [r.times ? `${(r.times.mean_ms / 1000).toFixed(1)} s avg, spread ${r.times.cv ?? '—'}` : '',
-  r.focus ? `left tab ${r.focus.blurs ?? 0}×, ${fmtMs(r.focus.away_ms ?? 0)}${r.focus.away_share != null ? ` (${pct(r.focus.away_share)})` : ''}` : ''].filter(Boolean).join('<br>') || '—';
+// Which values add to the score: same thresholds as scoreSide() in bot/anticheat.mjs.
+const FAIR_HOT = {
+  top1: (v) => v > 0.5, acpl: (v) => v < 40, cv: (v) => v < 0.5, away: (v) => v > 0,
+};
+const hot = (kind, v, html) => (v != null && FAIR_HOT[kind](v) ? `<span class="fp-hot" title="Adds to the score">${html}</span>` : html);
+const FAIR_TIPS = {
+  score: 'Suspicion score 0–100 from the values below. Only says where to look.',
+  engine: "Share of the player's moves that were Stockfish's best move, and that were in its top 3",
+  acpl: 'ACPL: average centipawns lost per move compared with Stockfish. Lower = closer to the engine',
+  think: 'Average think time per move. Variation = spread ÷ average: very low means suspiciously even times',
+  away: 'How often and how long the player left the tab while it was their move, and the share of their think time',
+};
+const th = (label, tip) => `<span title="${esc(tip)}">${label}</span>`;
+const fairBest = (r) => `best move ${hot('top1', r.engine.top1, `<b>${pct(r.engine.top1)}</b>`)}`;
+const fairTop3 = (r) => `top 3 ${pct(r.engine.top3)}`;
+const fairAcpl = (r) => (r.engine?.acpl == null ? '—' : hot('acpl', r.engine.acpl, `${r.engine.acpl} cp`));
+const fairThink = (r) => (r.times ? `${(r.times.mean_ms / 1000).toFixed(1)} s avg` : '—');
+const fairVar = (r) => (r.times ? `variation ${hot('cv', r.times.cv, r.times.cv ?? '—')}` : '');
+const fairAway = (r) => (r.focus ? hot('away', r.focus.away_share, `${r.focus.blurs ?? 0}× · ${fmtMs(r.focus.away_ms ?? 0)}`) : '—');
+const fairAwayShare = (r) => (r.focus?.away_share != null ? `${pct(r.focus.away_share)} of think time` : '');
+const twoLines = (a, b) => (b ? `${a}<br><span class="muted">${b}</span>` : a);
 function fairActions(r) {
-  const b = [btn('f-detail', 'eye', 'Per-move details')];
-  if (r.status === 'done') {
-    if (r.review !== 'cleared') b.push(btn('f-clear', 'check', 'Clear: nothing wrong'));
-    if (r.review !== 'confirmed') b.push(btn('f-confirm', 'flag', 'Confirm: engine help'));
-    if (r.review) b.push(btn('f-reopen', 'undo-2', 'Open the review again'));
-  }
-  b.push(btn('f-scan', 'rotate-ccw', 'Scan again'));
-  if (r.voided === false) b.push(btn('f-void', 'ban', 'Void the game: drop it from ratings and stats'));
+  const gap = '<span class="icon-btn acts-gap" aria-hidden="true"></span>';
+  const done = r.status === 'done';
+  const b = [btn('f-detail', 'eye', 'Per-move details'),
+    done && r.review !== 'cleared' ? btn('f-clear', 'check', 'Clear: nothing wrong') : gap,
+    done && r.review !== 'confirmed' ? btn('f-confirm', 'flag', 'Confirm: engine help') : gap,
+    done && r.review ? btn('f-reopen', 'undo-2', 'Open the review again') : gap,
+    btn('f-scan', 'rotate-ccw', 'Scan again'),
+    r.voided === false ? btn('f-void', 'ban', 'Void the game: drop it from ratings and stats') : gap];
   return `<div class="acts">${b.join('')}</div>`;
 }
 loaders.fairplay = () => {
@@ -305,12 +325,13 @@ loaders.fairplay = () => {
       rowId: (r) => `${r.game_id}-${r.side}`,
       columns: [
         { title: 'Scanned', data: 'updated_at', render: (v, t) => (t === 'display' ? `<span class="muted">${fmtDate(v)}</span>` : v) },
-        { title: 'Game', data: 'game_id', render: (id, t, r) => `<a href="${ROOT}?game=${id}" target="_blank" rel="noopener" class="mono">${id}</a><br><span class="muted">${esc(r.result ?? '')}${r.voided ? ' · voided' : r.rated ? ' · rated' : ''}</span>` },
+        { title: 'Game', data: 'game_id', render: (id, t, r) => `<a href="${ROOT}?game=${id}" target="_blank" rel="noopener" class="mono">${id}</a><br><span class="muted">${esc(r.result ?? '')}</span>${r.voided ? ` ${badge('voided', 'bad')}` : r.rated ? ` ${badge('rated')}` : ''}` },
         { title: 'Player', data: null, orderable: false, render: (v, t, r) => fairPlayer(r) },
-        { title: 'Score', data: 'score', className: 'dt-right', render: (v, t, r) => (t === 'display' ? fairScore(r) : v ?? -1) },
-        { title: 'Engine', data: null, className: 'dt-left', render: (v, t, r) => (t === 'display' ? (r.engine ? `top 1 <b>${pct(r.engine.top1)}</b>, top 3 ${pct(r.engine.top3)}<br><span class="muted">over ${r.engine.moves_scored} moves</span>` : '—') : r.engine?.top1 ?? -1) },
-        { title: 'ACPL', data: null, className: 'dt-right', render: (v, t, r) => (t === 'display' ? (r.engine?.acpl ?? '—') : r.engine?.acpl ?? 1e9) },
-        { title: 'Time / focus', data: null, className: 'dt-left', render: (v, t, r) => (t === 'display' ? fairTimes(r) : r.focus?.away_share ?? -1) },
+        { title: th('Score', FAIR_TIPS.score), data: 'score', className: 'dt-right', render: (v, t, r) => (t === 'display' ? fairScore(r) : v ?? -1) },
+        { title: th('Engine match', FAIR_TIPS.engine), data: null, className: 'dt-left', render: (v, t, r) => (t === 'display' ? (r.engine ? twoLines(fairBest(r), `${fairTop3(r)} · of ${r.engine.moves_scored} moves`) : '—') : r.engine?.top1 ?? -1) },
+        { title: th('Avg loss', FAIR_TIPS.acpl), data: null, className: 'dt-right', render: (v, t, r) => (t === 'display' ? twoLines(fairAcpl(r), r.engine?.acpl != null ? 'ACPL' : '') : r.engine?.acpl ?? 1e9) },
+        { title: th('Think time', FAIR_TIPS.think), data: null, className: 'dt-left', render: (v, t, r) => (t === 'display' ? twoLines(fairThink(r), fairVar(r)) : r.times?.mean_ms ?? -1) },
+        { title: th('Left tab', FAIR_TIPS.away), data: null, className: 'dt-left', render: (v, t, r) => (t === 'display' ? twoLines(fairAway(r), fairAwayShare(r)) : r.focus?.away_share ?? -1) },
         { title: '', data: null, orderable: false, className: 'dt-right', render: (v, t, r) => fairActions(r) },
       ],
     });
@@ -341,8 +362,12 @@ async function reloadFair() {
     }
     fairFlagScore = s.flag_score;
     const capped = d.reports.length >= 500 ? ' Showing the newest 500 matches: narrow the filters to see older ones.' : '';
+    const chip = (n, label, cls = '', tip = '') => `<span class="fp-chip${cls ? ` ${cls}` : ''}"${tip ? ` title="${tip}"` : ''}><b>${n}</b> ${label}</span>`;
     $('#f-stats').html((s.enabled
-      ? `Flag from score <b>${s.flag_score}</b>. ${s.open} flag${s.open === 1 ? '' : 's'} to review, ${s.flagged} flagged in all; ${s.done} scored, ${s.skipped} too short, ${s.pending} waiting, ${s.error} failed.`
+      ? `<span class="fp-chips"><span class="fp-chip lead" title="A game is flagged when its score reaches this">flag from score <b>${s.flag_score}</b></span>`
+        + `${chip(s.open, 'to review', s.open ? 'warn' : '', 'Flagged and not yet cleared or confirmed')}${chip(s.flagged, 'flagged in all')}`
+        + `${chip(s.done, 'scored')}${chip(s.skipped, 'too short', '', 'Too few moves to judge')}${chip(s.pending, 'waiting', '', 'Queued for a scan')}`
+        + `${chip(s.error, 'failed', s.error ? 'bad' : '')}</span>`
       : `Fair play is <b>off</b> (<code>ANTICHEAT_ENABLED</code>): finished games are not queued. ${s.flagged} flagged earlier.`) + capped);
     tables.fairplay.clear().rows.add(d.reports).draw();
   } catch (e) {
@@ -357,11 +382,25 @@ $('#fair-close').on('click', () => document.getElementById('fair-modal').close()
 async function fairDetail(id, side) {
   const g = await bot(`anticheat/${id}`);
   $('#fair-title').text(`Fair play: game ${id}`);
+  const RANK = ['other', 'best', '2nd', '3rd'];
   const html = g.sides.map((r) => {
-    const moves = (r.moves || []).map((m) => `<span class="badge ${m.rank === 1 ? 'warn' : m.rank ? '' : 'ok'}" title="ply ${m.ply}: ${m.rank ? `engine choice #${m.rank}` : 'not in the top 3'}, lost ${m.loss} cp">${m.ply}:${m.rank || '–'}/${m.loss}</span>`).join(' ');
-    return `<h3${r.side === side ? '' : ' class="muted"'}>${fairPlayer(r)} ${fairScore(r)}</h3><p>${fairEngine(r)}</p><p>${fairTimes(r)}</p>
-      ${r.note ? `<p>Note${r.reviewer ? ` by ${esc(r.reviewer)}` : ''}: ${esc(r.note)}</p>` : ''}
-      ${moves ? `<p class="muted">Per move: ply:engine rank/centipawns lost (– = not in the engine's top 3).</p><p>${moves}</p>` : ''}`;
+    const moves = (r.moves || []).map((m) => {
+      const n = Math.ceil(m.ply / 2);
+      const num = m.ply % 2 ? `${n}.` : `${n}…`;
+      const cls = m.rank === 1 ? 'fp-r1' : m.rank ? 'fp-r23' : 'fp-r0';
+      return `<span class="fp-mv ${cls}" title="Move ${num} (ply ${m.ply}): ${m.rank ? `engine choice #${m.rank}` : 'not in the engine\'s top 3'}, lost ${m.loss} cp">`
+        + `<span class="muted">${num}</span> ${RANK[m.rank] ?? m.rank}${m.loss > 0 ? ` <span class="muted">−${m.loss} cp</span>` : ''}</span>`;
+    }).join('');
+    const rows = [
+      ['Engine match', r.engine ? `${fairBest(r)}, ${fairTop3(r)}` : '—', FAIR_TIPS.engine],
+      ['Avg loss (ACPL)', r.engine ? `${fairAcpl(r)} <span class="muted">over ${r.engine.moves_scored} moves</span>` : '—', FAIR_TIPS.acpl],
+      ['Think time', r.times ? `${fairThink(r)}, ${fairVar(r)}` : '—', FAIR_TIPS.think],
+      ['Left tab', r.focus ? `${fairAway(r)}${fairAwayShare(r) ? ` <span class="muted">(${fairAwayShare(r)})</span>` : ''}` : '—', FAIR_TIPS.away],
+      ...(r.note ? [[`Note${r.reviewer ? ` by ${esc(r.reviewer)}` : ''}`, esc(r.note), '']] : []),
+    ].map(([k, v, tip]) => `<tr><th${tip ? ` title="${esc(tip)}"` : ''}>${k}</th><td>${v}</td></tr>`).join('');
+    return `<section class="fp-side${r.side === side ? '' : ' other'}"><h3>${fairPlayer(r)}</h3><p>${fairScore(r)}</p>
+      <table class="kv">${rows}</table>
+      ${moves ? `<p class="hint-text fp-legend">Each move: <span><span class="fp-key fp-r1"></span>engine's best</span> <span><span class="fp-key fp-r23"></span>2nd/3rd choice</span> <span><span class="fp-key fp-r0"></span>other</span> · centipawns lost when above 0</p><div class="fp-moves">${moves}</div>` : ''}</section>`;
   }).join('<hr>');
   $('#fair-body').html(html || '<p>No report yet.</p>');
   document.getElementById('fair-modal').showModal();
