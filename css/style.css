@@ -535,6 +535,8 @@ div.dt-container div.dt-processing { background: var(--panel); border: 1px solid
 .game-dt select.gt-filter { width: auto; padding: 6px 8px; font: inherit; }
 .game-dt.few > .dt-layout-row:first-child { display: none; }
 .game-dt.one-page .dt-paging { display: none; }
+/* Block, not DataTables' centred flex row: centring a taller-than-the-box list pushes its top out of scroll reach. */
+div.game-dt div.dt-layout-row.dt-layout-table { display: block; }
 .game-dt .dt-layout-table { max-height: 55vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
 .home-card .game-dt .dt-layout-table { max-height: 320px; }
 .game-dt .dt-layout-table > .dt-layout-cell { display: block; width: 100%; }
