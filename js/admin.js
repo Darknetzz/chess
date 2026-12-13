@@ -194,7 +194,7 @@ loaders.games = () => {
     },
     columns: [
       { title: 'Game', data: 'game_id', render: (id, t, r) => `<a href="${ROOT}?game=${id}" target="_blank" rel="noopener" class="mono">${id}</a><br><span class="muted">${fmtDate(r.created_at)}</span>` },
-      { title: 'Last move', data: 'last_move_at', render: (v) => `<span class="muted">${fmtDate(v)}</span>` },
+      { title: 'Last move', data: 'last_move_at', render: (v) => (v ? `<span class="muted" title="${esc(fmtDate(v))}">${esc(ago(v))}</span>` : '<span class="muted">—</span>') },
       { title: 'White', data: 'white', orderable: false, render: (v, t, r) => sideHtml(r, 'w') },
       { title: 'Black', data: 'black', orderable: false, render: (v, t, r) => sideHtml(r, 'b') },
       { title: 'Result', data: null, orderable: false, render: (v, t, r) => resultHtml(r) },
