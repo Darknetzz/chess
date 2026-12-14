@@ -807,7 +807,7 @@ dialog.profile-dialog { width: min(560px, 94vw); }
 .profile-table tr.total th, .profile-table tr.total td { font-weight: 600; }
 .profile-table .w { color: var(--win); }
 .profile-table .l { color: var(--loss); }
-.profile-table .side-king, #profile-recent .side-king { width: 18px; height: 18px; vertical-align: -4px; }
+.profile-table .side-king, #profile-recent .side-king, .pp-games .side-king { width: 18px; height: 18px; vertical-align: -4px; }
 .profile-head .profile-user { font-size: 12px; margin-bottom: 2px; }
 .profile-head .profile-user:empty { display: none; }
 .profile-note { margin: 6px 0 0; font-size: 12px; }
@@ -817,8 +817,8 @@ dialog.profile-dialog { width: min(560px, 94vw); }
 .profile-dialog .games-list:empty { display: none; }
 .profile-dialog .net-label { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
 .profile-dialog .buttons { margin-top: 10px; }
-.game-actions a.btn { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--btn); color: var(--text); font-size: 13px; text-decoration: none; }
-.game-actions a.btn:hover { background: var(--btn-hover); }
+a.btn.pp-btn, .game-actions a.btn { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--btn); color: var(--text); font-size: 13px; text-decoration: none; }
+a.btn.pp-btn:hover, .game-actions a.btn:hover { background: var(--btn-hover); }
 .badge.o-win { background: var(--accent); color: #fff; margin-left: 0; }
 .badge.o-loss { background: #b33a3a; color: #fff; margin-left: 0; }
 .badge.o-draw { margin-left: 0; }
@@ -842,8 +842,8 @@ dialog.profile-dialog { width: min(560px, 94vw); }
 .mainnav a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px; color: var(--muted); font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .mainnav a[hidden] { display: none; }
 .mainnav a:hover { background: var(--btn-hover); color: var(--text); }
-body:not(.admin):not(.menu-open) .mainnav [data-nav=play],
-body.menu-open .mainnav [data-nav=stats],
+body:not(.admin):not(.menu-open):not(.player-open) .mainnav [data-nav=play],
+body.menu-open:not(.player-open) .mainnav [data-nav=stats],
 body.admin .mainnav [data-nav=admin] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .topbar .account { margin-left: auto; font-size: 14px; }
 .user-btn { display: inline-flex; align-items: center; gap: 8px; padding: 4px 8px 4px 4px; border-color: transparent; background: none; }
@@ -860,7 +860,7 @@ body.admin .mainnav [data-nav=admin] { background: color-mix(in srgb, var(--acce
 /* ---- Main menu --------------------------------------------------------- */
 .home { position: fixed; inset: var(--nav-h) 0 0; z-index: 50; overflow-y: auto; background: var(--bg); }
 .home[hidden] { display: none; }
-body.menu-open { overflow: hidden; }
+body.menu-open, body.player-open { overflow: hidden; }
 .home-inner { max-width: 1080px; margin: 0 auto; padding: 20px 16px 32px; }
 .home-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
 .home-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -930,3 +930,40 @@ dialog.edit-dialog { width: min(560px, 94vw); }
 .edit-dialog .edit-col { display: flex; flex-direction: column; gap: 6px; }
 .edit-dialog .edit-msg { min-height: 1.4em; margin: 6px 0; font-size: 13px; }
 .edit-dialog .edit-msg.bad { color: #b33a3a; }
+
+/* ---- Full-page profile (?player=<name>&full) ---------------------------- */
+.player-page { z-index: 51; } /* over the main menu, which it returns to */
+.player-page .home-inner { display: flex; flex-direction: column; gap: 16px; }
+.pp-bar { display: flex; }
+.pp-head .profile-head { margin: 0; }
+.pp-head .modal-error:empty { display: none; }
+.pp-head .me-ratings:empty { display: none; }
+.pp-count { margin-left: 6px; font-size: 13px; font-weight: 400; }
+.profile-all { margin: 0 0 12px; }
+.profile-all .btn { display: inline-flex; align-items: center; gap: 6px; }
+.profile-all .btn .icon { width: 1em; height: 1em; }
+.pp-dt { display: flex; flex-direction: column; gap: 8px; }
+.pp-dt .dt-layout-row { margin: 0 !important; }
+.pp-dt .dt-layout-row:not(.dt-layout-table) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.pp-dt .dt-layout-cell { padding: 0 !important; }
+.pp-dt .dt-search input.dt-input { margin: 0; padding: 6px 8px; font: inherit; min-width: 200px; }
+.pp-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.pp-dt select.dt-input { width: auto; padding: 6px 8px; font: inherit; }
+.pp-dt .dt-info, .pp-dt .dt-length { font-size: 12px; color: var(--muted); }
+.pp-dt .dt-length { margin-left: 12px; }
+table.pp-games { width: 100% !important; margin: 0 !important; font-size: 14px; }
+table.pp-games > tbody > tr > td { padding: 6px 8px; }
+table.pp-games > tbody > tr > td:first-child { white-space: nowrap; }
+.pp-dt .dt-layout-table { overflow-x: auto; }
+.pp-time { color: var(--muted); }
+table.pp-games > tbody > tr > td:first-child { border-left: 3px solid transparent; }
+table.pp-games > tbody > tr.o-win > td:first-child { border-left-color: var(--win); }
+table.pp-games > tbody > tr.o-loss > td:first-child { border-left-color: var(--loss); }
+table.pp-games .badge { margin-left: 0; }
+table.pp-games .btn { padding: 3px 10px; }
+@media (max-width: 700px) {
+  table.pp-games .pp-opt, .pp-time { display: none; }
+  table.pp-games > tbody > tr > td, table.pp-games > thead > tr > th { padding: 6px 4px; }
+  .pp-dt .dt-layout-row:not(.dt-layout-table) { flex-direction: column; align-items: stretch; }
+  .pp-dt .dt-search input.dt-input { width: 100%; min-width: 0; }
+}

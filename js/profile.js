@@ -22,14 +22,30 @@ const ROWS = [
 ];
 const COLOR_NAME = { white: 'White', black: 'Black' };
 /** King of that colour as a small picture, in place of the word. */
-const kingImg = (color) => (COLOR_NAME[color] ? `<img class="side-king" src="${pieceUrl(color[0], 'k')}" alt="${COLOR_NAME[color]}" title="${COLOR_NAME[color]}">` : esc(color));
-const OUTCOME = { win: 'Won', draw: 'Draw', loss: 'Lost' };
+export const kingImg = (color) => (COLOR_NAME[color] ? `<img class="side-king" src="${pieceUrl(color[0], 'k')}" alt="${COLOR_NAME[color]}" title="${COLOR_NAME[color]}">` : esc(color));
+export const OUTCOME = { win: 'Won', draw: 'Draw', loss: 'Lost' };
 
-export const profileLink = (user) => {
+export const profileLink = (user, full = false) => {
   const u = new URL('./', location.href); // the main page, also from admin.html
-  u.search = `?player=${encodeURIComponent(user)}`;
+  u.search = `?player=${encodeURIComponent(user)}${full ? '&full' : ''}`;
   return u.href;
 };
+
+/** The opponent of a game from stats().recent / history, for playerHtml. */
+export const opponentOf = (g) => {
+  const o = g.opponent;
+  return { name: o.name || (g.color === 'white' ? 'Black' : 'White'), user: o.user, bot: o.bot, kind: g.kind === 'stockfish' ? 'engine' : kindOfName(o.name) };
+};
+
+/** The W/D/L table of profile stats, with its note. */
+export function statsTableHtml(s) {
+  const pct = (r) => (r.games ? `${Math.round((100 * (r.wins + r.draws / 2)) / r.games)}%` : '–');
+  return `<table class="profile-table">
+      <thead><tr><th></th><th>Games</th><th class="w">Won</th><th>Drawn</th><th class="l">Lost</th><th title="Wins plus half the draws">Score</th></tr></thead>
+      <tbody>${ROWS.filter(([k]) => s[k]).map(([k, label]) => `<tr${k === 'total' ? ' class="total"' : ''}><th>${typeof label === 'function' ? label() : label}</th><td>${s[k].games}</td><td class="w">${s[k].wins}</td><td>${s[k].draws}</td><td class="l">${s[k].losses}</td><td>${pct(s[k])}</td></tr>`).join('')}</tbody>
+    </table>
+    <p class="muted profile-note">Online games played while logged in. Ranked = counted toward a rating (games with a bot account on the Bots ladder); casual = everything else (casual by choice, Stockfish help, custom start, and older ranked games against a guest, shown as unrated). Aborted games don't count.</p>`;
+}
 
 const ZOOM_MAX = 4;
 
@@ -86,8 +102,9 @@ export async function fileToAvatar(file) {
  *   onAvatarChange()  -> your own picture changed (re-render the places that show it)
  *   canEdit(user)     -> show the Edit button (admins: any account; everyone: their own)
  *   onEdit(user)      -> Edit was pressed
+ *   onFullPage(user)  -> All games was pressed (without it, the button's link to the main page is followed)
  */
-export function initProfile({ onAvatarChange, canEdit = () => false, onEdit }) {
+export function initProfile({ onAvatarChange, canEdit = () => false, onEdit, onFullPage }) {
   const $modal = $('#profile-modal');
   let shown = null; // username on display
   let busy = false;
@@ -103,6 +120,7 @@ export function initProfile({ onAvatarChange, canEdit = () => false, onEdit }) {
     $('#profile-edit').prop('hidden', !mine());
     $('#profile-account-edit').prop('hidden', !onEdit || !canEdit(p.username));
     $('#profile-remove').prop('disabled', !p.avatar);
+    $('#profile-full').attr('href', profileLink(p.username, true));
   }
 
   function renderStats(s) {
@@ -112,16 +130,10 @@ export function initProfile({ onAvatarChange, canEdit = () => false, onEdit }) {
       $('#profile-recent-title').prop('hidden', true);
       return;
     }
-    const pct = (r) => (r.games ? `${Math.round((100 * (r.wins + r.draws / 2)) / r.games)}%` : '–');
-    $('#profile-stats').html(`<table class="profile-table">
-      <thead><tr><th></th><th>Games</th><th class="w">Won</th><th>Drawn</th><th class="l">Lost</th><th title="Wins plus half the draws">Score</th></tr></thead>
-      <tbody>${ROWS.filter(([k]) => s[k]).map(([k, label]) => `<tr${k === 'total' ? ' class="total"' : ''}><th>${typeof label === 'function' ? label() : label}</th><td>${s[k].games}</td><td class="w">${s[k].wins}</td><td>${s[k].draws}</td><td class="l">${s[k].losses}</td><td>${pct(s[k])}</td></tr>`).join('')}</tbody>
-    </table>
-    <p class="muted profile-note">Online games played while logged in. Ranked = counted toward a rating (games with a bot account on the Bots ladder); casual = everything else (casual by choice, Stockfish help, custom start, and older ranked games against a guest, shown as unrated). Aborted games don't count.</p>`);
+    $('#profile-stats').html(statsTableHtml(s));
     $('#profile-recent-title').prop('hidden', !s.recent.length);
     $('#profile-recent').html(s.recent.map((g) => {
-      const o = g.opponent;
-      const opp = { name: o.name || (g.color === 'white' ? 'Black' : 'White'), user: o.user, bot: o.bot, kind: g.kind === 'stockfish' ? 'engine' : kindOfName(o.name) };
+      const opp = opponentOf(g);
       const date = new Date(g.at).toLocaleDateString([], { dateStyle: 'medium' });
       const cls = g.outcome === 'win' ? ' won' : g.outcome === 'loss' ? ' lost' : '';
       return `<div class="game-row${cls}">
@@ -268,6 +280,13 @@ export function initProfile({ onAvatarChange, canEdit = () => false, onEdit }) {
   $('#profile-remove').on('click', () => change(() => api.removeAvatar(), 'Removing…'));
   $('#profile-close').on('click', () => $modal[0].close());
   $('#profile-account-edit').on('click', () => shown && onEdit?.(shown));
+  $('#profile-full').on('click', (e) => {
+    if (!onFullPage || !shown || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; // new tab/window: follow the link
+    e.preventDefault();
+    const user = shown;
+    $modal[0].close();
+    onFullPage(user);
+  });
   $modal.on('close', () => {
     shown = null;
     endCrop();

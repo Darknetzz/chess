@@ -149,6 +149,13 @@ test('a bot account plays by API key: rated on the bots ladder only; a human key
   assert.equal(carol.recent[0].opponent.bot, true);
   assert.equal(carol.ratings.bots.rating, 1184);
   assert.equal((await rest('/stats?user=robo')).data.bot, true);
+  // The full game list: every finished game, from the account's side.
+  const hist = (await rest('/history?user=carol')).data;
+  assert.equal(hist.total, carol.total.games);
+  assert.equal(hist.games.length, hist.total);
+  assert.deepEqual(hist.games[0], carol.recent[0]);
+  assert.deepEqual([hist.games[0].color, hist.games[0].outcome, hist.games[0].kind, hist.games[0].ply], ['white', 'loss', 'bots', MATE.length]);
+  assert.equal((await rest('/history?user=no%20such')).data.error, 'invalid_user');
 
   const { data: h } = await rest('', { method: 'POST', body: { me: 'white', rated: true }, user: 'carol' });
   const human = await rest(`/${h.game_id}/claim`, { method: 'POST', body: { token: h.black_token }, key: 'alice' });

@@ -112,6 +112,8 @@ export const botApi = {
   /** New token for that side ({ ...state, you, token }); the old one stops working. */
   recover: (id, side) => req(`${id}/recover`, { method: 'POST', body: { side }, headers: { 'X-Requested-With': 'chess' } }),
   stats: (user) => req(`stats?user=${encodeURIComponent(user)}`),
+  /** Every finished game of an account, newest first: { total, games }. */
+  history: (user) => req(`history?user=${encodeURIComponent(user)}`),
   leaderboard: (kind, limit = 50) => req(`leaderboard?kind=${encodeURIComponent(kind)}&limit=${limit}`),
   live: (limit = 20) => req(`live?limit=${limit}`),
   recent: (limit = 20) => req(`recent?limit=${limit}`),

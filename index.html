@@ -225,6 +225,32 @@
     </div>
   </section>
 
+  <section id="player-page" class="home player-page" hidden aria-label="Player profile">
+    <div class="home-inner">
+      <div class="pp-bar"><button type="button" id="pp-close"><i data-icon="chevron-left"></i><span class="lbl">Back</span></button></div>
+      <div class="home-card pp-head">
+        <div class="profile-head">
+          <span id="pp-avatar"></span>
+          <div>
+            <h2 id="pp-name"></h2>
+            <p id="pp-user" class="muted profile-user"></p>
+            <p id="pp-since" class="muted"></p>
+          </div>
+        </div>
+        <div class="me-ratings" id="pp-ratings"></div>
+        <p id="pp-msg" class="modal-error"></p>
+      </div>
+      <div class="home-card">
+        <h2><i data-icon="chart-column"></i>Statistics</h2>
+        <div id="pp-stats"></div>
+      </div>
+      <div class="home-card">
+        <h2><i data-icon="history"></i>Games <span class="muted pp-count" id="pp-count"></span></h2>
+        <table id="pp-games" class="display compact pp-games"></table>
+      </div>
+    </div>
+  </section>
+
   <dialog id="newgame-modal">
     <form id="newgame-form">
       <h2><i data-icon="square-plus"></i>New game</h2>
@@ -422,6 +448,7 @@
     <div id="profile-stats"></div>
     <h3 id="profile-recent-title" hidden>Latest games</h3>
     <div class="games-list" id="profile-recent"></div>
+    <p class="profile-all"><a class="btn pp-btn" id="profile-full" href="./"><i data-icon="history"></i><span class="lbl">All games (sort and filter)</span></a></p>
     <span class="net-label">Link to this profile</span>
     <div class="copy-row"><input id="profile-link" data-bwignore data-1p-ignore data-lpignore="true" readonly><button type="button" data-copy="#profile-link" title="Copy"><i data-icon="copy"></i></button></div>
     <div class="buttons one">

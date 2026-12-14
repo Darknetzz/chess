@@ -17,6 +17,7 @@ import { engineModeSelect, modeOf } from './engine-mode.js';
 import { confirmDialog, alertDialog } from './dialog.js';
 import { enhanceSelect } from './preview-select.js';
 import { initProfile } from './profile.js';
+import { initPlayerPage } from './playerpage.js';
 import { initAccountEdit } from './account-edit.js';
 import { initMenu } from './menu.js';
 import { avatarHtml, playerHtml, kindOfName, seats, localUser } from './avatar.js';
@@ -627,6 +628,7 @@ async function resumeLocal(rec) {
     return location.assign(`${location.pathname}#resume`);
   }
   menu.close();
+  playerPage.close();
   enterReplay(rec);
   if (!state.replay) return; // corrupt record: enterReplay said so
   state.ply = state.history.length;
@@ -1029,8 +1031,8 @@ function openSettings() {
 const account = initAccount({
   // Top navbar: Play = the board, Stats = the main menu (ratings, leaderboard, live games, results).
   nav: {
-    onPlay: () => menu.close(),
-    onStats: () => menu.open(),
+    onPlay: () => (playerPage.close(), menu.close()),
+    onStats: () => (playerPage.close(), menu.open()),
     onProfile: (user) => profile.open(user),
     onSettings: () => openSettings(),
   },
@@ -1126,11 +1128,15 @@ const profile = initProfile({
     if (api.user.username.toLowerCase() === user.toLowerCase()) selfEdit.open().catch((err) => alertDialog(err.message || String(err)));
     else location.href = `admin.html?edit=${encodeURIComponent(user)}`;
   },
+  onFullPage: (user) => playerPage.open(user),
 });
+// Full-page profile (all games, sortable): over the board and the main menu; Back returns to them.
+const playerPage = initPlayerPage();
 
 const library = initLibrary({
   onReplay(rec) {
     menu.close();
+    playerPage.close();
     enterReplay(rec);
   },
   onDeleted(id) {
@@ -1160,6 +1166,7 @@ const toggleMenu = () => (menu.isOpen() ? menu.close() : menu.open());
 $('.brand').on('click', (e) => {
   if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; // new tab/window: follow the link
   e.preventDefault();
+  playerPage.close();
   menu.open();
 });
 
@@ -2345,7 +2352,10 @@ api.init().then((user) => {
   }
   // ?player=<username>: a shareable link to a profile.
   const player = new URLSearchParams(location.search).get('player');
-  if (player && USERNAME_RE.test(player) && api.available) profile.open(player);
+  if (player && USERNAME_RE.test(player) && api.available) {
+    if (new URLSearchParams(location.search).has('full')) playerPage.open(player);
+    else profile.open(player);
+  }
   if (menu.isOpen()) menu.refresh(); // now with the account
   if (resumeAfterInit) resumeLocal(resumeAfterInit);
 }).finally(() => {

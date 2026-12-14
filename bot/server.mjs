@@ -470,7 +470,7 @@ const q = {
   },
   // Finished games of an account, newest first (profile stats). Aborted games and games against oneself don't count.
   byUser: db.prepare(`SELECT id, created_at, last_move_at, status, reason, result, white_name, black_name, white_user, black_user, engine_side, client_engine_side, rated,
-    analysis, eval_bar, start_fen, voided, white_bot, black_bot
+    analysis, eval_bar, start_fen, voided, white_bot, black_bot, CASE WHEN moves = '' THEN 0 ELSE length(moves) - length(replace(moves, ' ', '')) + 1 - coalesce(start_ply, 0) END AS ply
     FROM games WHERE (white_user = :user OR black_user = :user) AND status NOT IN ('ongoing', 'aborted')
     AND voided = 0 AND (white_user IS NULL OR black_user IS NULL OR white_user <> black_user) ORDER BY created_at DESC`),
   // Rated games (leaderboard), oldest first: ranked, decisive or drawn, an account on at least one side, not against oneself, no Stockfish help.
@@ -1185,31 +1185,41 @@ function casual(g, body) {
   return commit(g);
 }
 
+/** One finished game of an account (lower-case username), from its side: for profile stats and the full game list. */
+function playedGame(r, lower) {
+  const me = (r.white_user || '').toLowerCase() === lower ? 'w' : 'b';
+  const opp = me === 'w' ? 'b' : 'w';
+  const oppUser = r[`${SIDE[opp]}_user`];
+  const kind = r.engine_side === opp || r.client_engine_side === opp ? 'stockfish' : r[`${SIDE[opp]}_bot`] === 1 ? 'bots' : oppUser ? 'players' : 'others';
+  const res = r.result === '1/2-1/2' ? 'draws' : (r.result === '1-0') === (me === 'w') ? 'wins' : 'losses';
+  // Ranked = counted on a ladder (see ratings()): a ranked game against Stockfish or another account.
+  const why = unrated(r);
+  return {
+    res,
+    game: {
+      game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, reason: r.reason, result: r.result, kind, rated: !why, unrated: why, ply: r.ply ?? null,
+      opponent: { name: r[`${SIDE[opp]}_name`] || null, user: oppUser || null, bot: r[`${SIDE[opp]}_bot`] === 1 },
+    },
+  };
+}
+
+const checkUser = (user) => {
+  if (typeof user !== 'string' || !USER_RE.test(user)) throw err(400, 'invalid_user', '"user" must be an account username');
+};
+
 /** Public profile stats of an account: W/D/L by opponent kind and by colour, and its latest games. */
 function stats(user) {
-  if (typeof user !== 'string' || !USER_RE.test(user)) throw err(400, 'invalid_user', '"user" must be an account username');
+  checkUser(user);
   const blank = () => ({ games: 0, wins: 0, draws: 0, losses: 0 });
   const out = { user, total: blank(), ranked: blank(), casual: blank(), players: blank(), bots: blank(), stockfish: blank(), others: blank(), white: blank(), black: blank(), recent: [] };
   const lower = user.toLowerCase();
   for (const r of q.byUser.all({ user })) {
-    const me = (r.white_user || '').toLowerCase() === lower ? 'w' : 'b';
-    const opp = me === 'w' ? 'b' : 'w';
-    const oppUser = r[`${SIDE[opp]}_user`];
-    const kind = r.engine_side === opp || r.client_engine_side === opp ? 'stockfish' : r[`${SIDE[opp]}_bot`] === 1 ? 'bots' : oppUser ? 'players' : 'others';
-    const res = r.result === '1/2-1/2' ? 'draws' : (r.result === '1-0') === (me === 'w') ? 'wins' : 'losses';
-    // Ranked = counted on a ladder (see ratings()): a ranked game against Stockfish or another account.
-    const why = unrated(r);
-    const ranked = !why;
-    for (const k of ['total', ranked ? 'ranked' : 'casual', kind, SIDE[me]]) {
+    const { res, game } = playedGame(r, lower);
+    for (const k of ['total', game.rated ? 'ranked' : 'casual', game.kind, game.color]) {
       out[k].games++;
       out[k][res]++;
     }
-    if (out.recent.length < 10) {
-      out.recent.push({
-        game_id: r.id, at: r.last_move_at || r.created_at, color: SIDE[me], outcome: { wins: 'win', draws: 'draw', losses: 'loss' }[res], status: r.status, reason: r.reason, result: r.result, kind, rated: ranked, unrated: why,
-        opponent: { name: r[`${SIDE[opp]}_name`] || null, user: oppUser || null, bot: r[`${SIDE[opp]}_bot`] === 1 },
-      });
-    }
+    if (out.recent.length < 10) out.recent.push(game);
   }
   const r = ratings();
   out.ratings = Object.fromEntries(LADDERS.map((k) => {
@@ -1218,6 +1228,15 @@ function stats(user) {
   }));
   out.bot = isBot(user) || r.bots.some((x) => x.bot && x.user.toLowerCase() === lower);
   return out;
+}
+
+const HISTORY_MAX = 5000;
+/** Every finished game of an account (as in stats().recent), newest first, up to HISTORY_MAX: the full-page profile. */
+function playedHistory(user) {
+  checkUser(user);
+  const lower = user.toLowerCase();
+  const rows = q.byUser.all({ user });
+  return { user, total: rows.length, games: rows.slice(0, HISTORY_MAX).map((r) => playedGame(r, lower).game) };
 }
 
 // ---------- ratings & menu lists ----------
@@ -2724,6 +2743,7 @@ async function handle(req, res) {
   if (url.pathname === '/api/games/admin' || url.pathname.startsWith('/api/games/admin/')) return handleAdmin(req, res, url);
   const lists = {
     stats: () => stats(url.searchParams.get('user')),
+    history: () => playedHistory(url.searchParams.get('user')),
     leaderboard: () => leaderboard(url.searchParams.get('kind') || 'overall', url.searchParams.get('limit')),
     live: () => liveGames(url.searchParams.get('limit')),
     recent: () => recentGames(url.searchParams.get('limit')),
@@ -2736,7 +2756,7 @@ async function handle(req, res) {
     }
     return send(res, 200, await feedPrivacy(req));
   }
-  const named = /^\/api\/games\/(stats|leaderboard|live|recent|mine|defaults)\/?$/.exec(url.pathname)?.[1];
+  const named = /^\/api\/games\/(stats|history|leaderboard|live|recent|mine|defaults)\/?$/.exec(url.pathname)?.[1];
   if (named) {
     const want = named === 'mine' ? 'POST' : 'GET';
     if (req.method !== want) {
