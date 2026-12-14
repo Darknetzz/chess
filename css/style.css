@@ -923,7 +923,9 @@ dialog.edit-dialog { width: min(560px, 94vw); }
 .edit-dialog h3 { margin: 0 0 6px; font-size: 14px; }
 .edit-dialog .hint-text { margin: 6px 0 0; }
 .edit-dialog label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.profile-head .profile-account-edit { margin-left: auto; align-self: flex-start; padding: 4px 10px; font-size: 13px; }
+.profile-head-actions { margin-left: auto; align-self: flex-start; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.profile-head-actions .profile-account-edit, .profile-head-actions .btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 13px; }
+.profile-head-actions .btn .icon { width: 1em; height: 1em; }
 .profile-head .profile-account-edit[hidden] { display: none; }
 .edit-dialog .edit-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .edit-dialog .edit-row input { flex: 1; min-width: 12em; }
@@ -939,9 +941,6 @@ dialog.edit-dialog { width: min(560px, 94vw); }
 .pp-head .modal-error:empty { display: none; }
 .pp-head .me-ratings:empty { display: none; }
 .pp-count { margin-left: 6px; font-size: 13px; font-weight: 400; }
-.profile-all { margin: 0 0 12px; }
-.profile-all .btn { display: inline-flex; align-items: center; gap: 6px; }
-.profile-all .btn .icon { width: 1em; height: 1em; }
 .pp-dt { display: flex; flex-direction: column; gap: 8px; }
 .pp-dt .dt-layout-row { margin: 0 !important; }
 .pp-dt .dt-layout-row:not(.dt-layout-table) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }

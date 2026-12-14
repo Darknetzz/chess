@@ -431,7 +431,10 @@
           <input type="file" id="profile-file" accept="image/*" hidden>
         </div>
       </div>
-      <button type="button" id="profile-account-edit" class="profile-account-edit" title="Edit the account: name, password, picture, bot, API keys" hidden><i data-icon="user-pen"></i><span class="lbl">Edit</span></button>
+      <div class="profile-head-actions">
+        <a class="btn pp-btn" id="profile-full" href="./" title="Full profile: every game, sortable and filterable"><i data-icon="user"></i><span class="lbl">Full profile</span></a>
+        <button type="button" id="profile-account-edit" class="profile-account-edit" title="Edit the account: name, password, picture, bot, API keys" hidden><i data-icon="user-pen"></i><span class="lbl">Edit</span></button>
+      </div>
     </div>
     <div class="profile-crop" id="profile-crop" hidden>
       <canvas id="crop-canvas" width="480" height="480" tabindex="0" aria-label="Picture cut-out: drag or use the arrow keys to move it"></canvas>
@@ -448,7 +451,6 @@
     <div id="profile-stats"></div>
     <h3 id="profile-recent-title" hidden>Latest games</h3>
     <div class="games-list" id="profile-recent"></div>
-    <p class="profile-all"><a class="btn pp-btn" id="profile-full" href="./"><i data-icon="history"></i><span class="lbl">All games (sort and filter)</span></a></p>
     <span class="net-label">Link to this profile</span>
     <div class="copy-row"><input id="profile-link" data-bwignore data-1p-ignore data-lpignore="true" readonly><button type="button" data-copy="#profile-link" title="Copy"><i data-icon="copy"></i></button></div>
     <div class="buttons one">
