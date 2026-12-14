@@ -887,6 +887,25 @@ body.menu-open, body.player-open { overflow: hidden; }
 .board-table tbody th { font-weight: 500; max-width: 0; width: 50%; }
 .board-table tr.me { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .game-row .badge.o-win { margin-left: 6px; }
+/* Ratings as CS2-style slanted badges, coloured by bracket (util.js ratingHtml); top-3 ranks in medal colours. */
+.rating-badge {
+  --rb: #b0c3d9; --rb-fg: #10161d;
+  display: inline-block; min-width: 3.4em; padding: 1px 9px 1px 11px; text-align: center;
+  font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.5;
+  background: var(--rb); color: var(--rb-fg); box-shadow: inset 4px 0 0 rgb(0 0 0 / 0.35);
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+.rating-badge.rb-1 { --rb: #5e98d9; --rb-fg: #0b1320; }
+.rating-badge.rb-2 { --rb: #4b69ff; --rb-fg: #fff; }
+.rating-badge.rb-3 { --rb: #8847ff; --rb-fg: #fff; }
+.rating-badge.rb-4 { --rb: #d32ce6; --rb-fg: #fff; }
+.rating-badge.rb-5 { --rb: #d93a3a; --rb-fg: #fff; }
+.rating-badge.rb-6 { --rb: #ffd700; --rb-fg: #1a1400; }
+.rank { font-variant-numeric: tabular-nums; }
+.rank-1, .rank-2, .rank-3 { font-weight: 700; }
+.rank-1 { color: #e6b800; }
+.rank-2 { color: #a8b2bd; }
+.rank-3 { color: #cd7f32; }
 @media (max-width: 760px) {
   .home-grid { grid-template-columns: minmax(0, 1fr); }
 }

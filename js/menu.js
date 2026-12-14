@@ -4,7 +4,7 @@
 import { api } from './api.js';
 import { botApi, netStore, gameLink } from './botgame.js';
 import { avatarHtml, playerHtml, kindOfName, seats, localUser } from './avatar.js';
-import { esc, endText, ratedText } from './util.js';
+import { esc, endText, ratedText, ratingHtml, rankHtml } from './util.js';
 import { setButton } from './icons.js';
 import { gameTable } from './gametable.js';
 
@@ -125,7 +125,7 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
     $('#menu-board').html(`<table class="profile-table board-table">
       <thead><tr><th>#</th><th>Player</th><th title="Elo rating">Rating</th><th>Games</th><th title="Won / drawn / lost">W/D/L</th></tr></thead>
       <tbody>${data.players.map((p) => `<tr${p.user.toLowerCase() === me ? ' class="me"' : ''}>
-        <td>${p.rank}</td><th>${playerHtml({ name: p.user, user: p.user, bot: p.bot })}</th><td><b>${p.rating}</b></td><td>${p.games}</td>
+        <td>${rankHtml(p.rank)}</td><th>${playerHtml({ name: p.user, user: p.user, bot: p.bot })}</th><td>${ratingHtml(p.rating)}</td><td>${p.games}</td>
         <td>${p.wins}/${p.draws}/${p.losses}</td></tr>`).join('')}</tbody>
     </table>`);
   }

@@ -43,3 +43,19 @@ export function endText(status, reason) {
     default: return String(status ?? '').replace(/_/g, ' ');
   }
 }
+
+/** CS2-style rating brackets: [lowest rating, label]. Index = bracket class rb-N. */
+const RATING_BRACKETS = [0, 1000, 1200, 1400, 1600, 1800, 2000];
+
+/** A rating as a slanted badge coloured by its bracket. */
+export function ratingHtml(r) {
+  const n = Number(r);
+  let i = 0;
+  while (i + 1 < RATING_BRACKETS.length && n >= RATING_BRACKETS[i + 1]) i++;
+  const hi = RATING_BRACKETS[i + 1];
+  const range = hi === undefined ? `${RATING_BRACKETS[i]}+` : i === 0 ? `Under ${hi}` : `${RATING_BRACKETS[i]}–${hi - 1}`;
+  return `<span class="rating-badge rb-${i}" title="${range}">${esc(r)}</span>`;
+}
+
+/** A leaderboard position; 1–3 get gold, silver and bronze. */
+export const rankHtml = (n) => `<span class="rank${n >= 1 && n <= 3 ? ` rank-${n}` : ''}">${esc(n)}</span>`;

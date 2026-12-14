@@ -1,7 +1,7 @@
 // Admin page (admin.html): overview, all online games (void / abort / delete / new token), rating ladders, accounts, site settings.
 // Accounts in ADMIN_USERS only; the web app (api/admin.php) and the bot service (/api/games/admin/*) each check that.
 import { icon, hydrateIcons } from './icons.js';
-import { esc, endText } from './util.js';
+import { esc, endText, ratingHtml, rankHtml } from './util.js';
 import { confirmDialog, alertDialog } from './dialog.js';
 import { initNav } from './nav.js';
 import { api } from './api.js';
@@ -331,9 +331,9 @@ loaders.ratings = async () => {
     tables.ratings = track('ratings', new DataTable('#ratings-table', {
       data: [],
       ...tablePrefs('ratings', { pageLength: 50, order: [[0, 'asc']], columns: [
-        { title: '#', data: 'rank', className: 'dt-right' },
-        { title: 'Player', data: 'user', render: (u) => userLink(u) },
-        { title: 'Rating', data: 'rating', className: 'dt-right', render: (v) => `<b>${v}</b>` },
+        { title: '#', data: 'rank', className: 'dt-right', render: (v, t) => (t === 'display' ? rankHtml(v) : v) },
+        { title: 'Player', data: 'user', render: (u, t) => (t !== 'display' ? u : `<div class="u-acc-in">${avatarHtml({ name: u, user: u }, 'sm')}${userLink(u)}</div>`) },
+        { title: 'Rating', data: 'rating', className: 'dt-right', render: (v, t) => (t === 'display' ? ratingHtml(v) : v) },
         { title: 'Peak', data: 'peak', className: 'dt-right' },
         { title: 'Games', data: 'games', className: 'dt-right' },
         { title: 'W', data: 'wins', className: 'dt-right' },
