@@ -1,4 +1,5 @@
 // Small shared helpers.
+import { icon } from './icons.js';
 
 /** Escape text for use in HTML (element content and quoted attributes). */
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -47,15 +48,34 @@ export function endText(status, reason) {
 /** CS2-style rating brackets: [lowest rating, label]. Index = bracket class rb-N. */
 const RATING_BRACKETS = [0, 1000, 1200, 1400, 1600, 1800, 2000];
 
-/** A rating as a slanted badge coloured by its bracket. */
-export function ratingHtml(r) {
+/** A rating as a slanted badge coloured by its bracket. size: '' | 'sm' | 'lg'. */
+export function ratingHtml(r, size = '') {
   const n = Number(r);
   let i = 0;
   while (i + 1 < RATING_BRACKETS.length && n >= RATING_BRACKETS[i + 1]) i++;
   const hi = RATING_BRACKETS[i + 1];
   const range = hi === undefined ? `${RATING_BRACKETS[i]}+` : i === 0 ? `Under ${hi}` : `${RATING_BRACKETS[i]}–${hi - 1}`;
-  return `<span class="rating-badge rb-${i}" title="${range}">${esc(r)}</span>`;
+  return `<span class="rating-badge rb-${i}${size ? ` rb-${size}` : ''}" title="${range}">${esc(r)}</span>`;
 }
 
-/** A leaderboard position; 1–3 get gold, silver and bronze. */
-export const rankHtml = (n) => `<span class="rank${n >= 1 && n <= 3 ? ` rank-${n}` : ''}">${esc(n)}</span>`;
+const PLACES = ['1st', '2nd', '3rd'];
+
+/** A leaderboard position; 1–3 get a gold, silver or bronze cup. prefix: e.g. '#'. */
+export function rankHtml(n, prefix = '') {
+  const top = n >= 1 && n <= 3;
+  return top
+    ? `<span class="rank rank-${n}" title="${PLACES[n - 1]} place">${icon('trophy')}${esc(prefix)}${esc(n)}</span>`
+    : `<span class="rank">${esc(prefix)}${esc(n)}</span>`;
+}
+
+/** The rating ladders, in display order. */
+export const LADDERS = [['overall', 'Overall'], ['players', 'vs players'], ['stockfish', 'vs Stockfish'], ['bots', 'Bots']];
+
+/** One card per ladder (Bots only once rated there) from a stats().ratings object. peak: add the peak rating. */
+export function ratingCardsHtml(ratings, { peak = false } = {}) {
+  return LADDERS.filter(([k]) => k !== 'bots' || ratings?.bots).map(([k, label]) => {
+    const r = ratings?.[k];
+    const sub = r ? `${rankHtml(r.rank, '#')} of ${r.of}${peak ? ` · peak ${ratingHtml(r.peak, 'sm')}` : ''}` : 'unrated';
+    return `<div class="me-rating"><span class="muted">${label}</span>${r ? ratingHtml(r.rating, 'lg') : '<b>–</b>'}<span class="muted">${sub}</span></div>`;
+  }).join('');
+}

@@ -4,10 +4,9 @@
 import { api } from './api.js';
 import { botApi } from './botgame.js';
 import { avatarHtml, playerHtml, noteAvatar } from './avatar.js';
-import { esc, endText, ratedText, USERNAME_RE } from './util.js';
+import { esc, endText, ratedText, USERNAME_RE, ratingCardsHtml } from './util.js';
 import { kingImg, OUTCOME, opponentOf, statsTableHtml, profileLink } from './profile.js';
 
-const LADDERS = [['overall', 'Overall'], ['players', 'vs players'], ['stockfish', 'vs Stockfish'], ['bots', 'Bots']];
 const KIND = { players: 'Player', bots: 'Bot', stockfish: 'Stockfish', others: 'Guest' };
 // [id, label, [[value, option, test(game)], …]]: the first option of each shows everything.
 const FILTERS = [
@@ -81,10 +80,7 @@ export function initPlayerPage({ onOpen } = {}) {
       $('#pp-stats').html('<p class="muted">Statistics are not available right now.</p>');
       return;
     }
-    $('#pp-ratings').html(LADDERS.filter(([k]) => k !== 'bots' || s.ratings?.bots).map(([k, label]) => {
-      const r = s.ratings?.[k];
-      return `<div class="me-rating"><span class="muted">${label}</span><b>${r ? r.rating : '–'}</b><span class="muted">${r ? `#${r.rank} of ${r.of} · peak ${r.peak}` : 'unrated'}</span></div>`;
-    }).join(''));
+    $('#pp-ratings').html(ratingCardsHtml(s.ratings, { peak: true }));
     $('#pp-stats').html(statsTableHtml(s));
   }
 

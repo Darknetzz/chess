@@ -4,16 +4,10 @@
 import { api } from './api.js';
 import { botApi, netStore, gameLink } from './botgame.js';
 import { avatarHtml, playerHtml, kindOfName, seats, localUser } from './avatar.js';
-import { esc, endText, ratedText, ratingHtml, rankHtml } from './util.js';
+import { esc, endText, ratedText, ratingHtml, rankHtml, ratingCardsHtml } from './util.js';
 import { setButton } from './icons.js';
 import { gameTable } from './gametable.js';
 
-const LADDERS = [
-  ['overall', 'Overall'],
-  ['players', 'vs players'],
-  ['stockfish', 'vs Stockfish'],
-  ['bots', 'Bots'], // shown only once you have a rating there
-];
 const REFRESH_MS = 20_000;
 
 const pname = (p, side) => ({ name: p.name || p.user || (side === 'white' ? 'White' : 'Black'), user: p.user, bot: !!p.bot, kind: p.engine ? 'engine' : p.name === 'Bot' ? 'bot' : null });
@@ -61,10 +55,7 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
       return;
     }
     const t = stats.total;
-    const cells = LADDERS.filter(([k]) => k !== 'bots' || stats.ratings?.bots).map(([k, label]) => {
-      const r = stats.ratings?.[k];
-      return `<div class="me-rating"><span class="muted">${label}</span><b>${r ? r.rating : '–'}</b><span class="muted">${r ? `#${r.rank} of ${r.of}` : 'unrated'}</span></div>`;
-    }).join('');
+    const cells = ratingCardsHtml(stats.ratings);
     $('#menu-me').html(`${head}<div class="muted">${t.games} game${t.games === 1 ? '' : 's'} · ${t.wins} won · ${t.draws} drawn · ${t.losses} lost</div></div></div>
       <div class="me-ratings">${cells}</div>`);
   }

@@ -5,7 +5,7 @@ import { api } from './api.js';
 import { botApi } from './botgame.js';
 import { pieceUrl } from './board.js';
 import { avatarHtml, playerHtml, noteAvatar, kindOfName } from './avatar.js';
-import { esc, endText, ratedText, USERNAME_RE } from './util.js';
+import { esc, endText, ratedText, USERNAME_RE, ratingCardsHtml } from './util.js';
 
 const PX = 192; // stored picture size
 const MAX_BYTES = 60_000; // the server takes up to 64 KiB
@@ -125,11 +125,13 @@ export function initProfile({ onAvatarChange, canEdit = () => false, onEdit, onF
 
   function renderStats(s) {
     if (!s) {
+      $('#profile-ratings').html('');
       $('#profile-stats').html('<p class="muted">Statistics are not available right now.</p>');
       $('#profile-recent').html('');
       $('#profile-recent-title').prop('hidden', true);
       return;
     }
+    $('#profile-ratings').html(ratingCardsHtml(s.ratings, { peak: true }));
     $('#profile-stats').html(statsTableHtml(s));
     $('#profile-recent-title').prop('hidden', !s.recent.length);
     $('#profile-recent').html(s.recent.map((g) => {
@@ -151,6 +153,7 @@ export function initProfile({ onAvatarChange, canEdit = () => false, onEdit, onF
     endCrop();
     msg('');
     renderHead({ username: user, createdAt: 0, avatar: 0 });
+    $('#profile-ratings').html('');
     $('#profile-stats').html('<p class="muted">Loading…</p>');
     $('#profile-recent').html('');
     $('#profile-recent-title').prop('hidden', true);

@@ -883,7 +883,7 @@ body.menu-open, body.player-open { overflow: hidden; }
 .menu-board { max-height: 460px; overflow-y: auto; }
 .menu-board > p { margin: 0; }
 .board-table th:nth-child(2), .board-table td:first-child { text-align: left; }
-.board-table td:first-child { width: 2.5em; color: var(--muted); }
+.board-table td:first-child { width: 3.2em; color: var(--muted); }
 .board-table tbody th { font-weight: 500; max-width: 0; width: 50%; }
 .board-table tr.me { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .game-row .badge.o-win { margin-left: 6px; }
@@ -901,11 +901,15 @@ body.menu-open, body.player-open { overflow: hidden; }
 .rating-badge.rb-4 { --rb: #d32ce6; --rb-fg: #fff; }
 .rating-badge.rb-5 { --rb: #d93a3a; --rb-fg: #fff; }
 .rating-badge.rb-6 { --rb: #ffd700; --rb-fg: #1a1400; }
-.rank { font-variant-numeric: tabular-nums; }
-.rank-1, .rank-2, .rank-3 { font-weight: 700; }
-.rank-1 { color: #e6b800; }
-.rank-2 { color: #a8b2bd; }
-.rank-3 { color: #cd7f32; }
+.rating-badge.rb-sm { min-width: 0; padding: 0 6px 0 8px; font-size: 11px; line-height: 1.45; box-shadow: inset 3px 0 0 rgb(0 0 0 / 0.35); clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
+.rating-badge.rb-lg { margin: 3px 0; padding: 1px 14px 1px 16px; font-size: 20px; box-shadow: inset 5px 0 0 rgb(0 0 0 / 0.35); clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%); }
+.rank { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rank-1, .rank-2, .rank-3 { --cup: #e6b800; font-weight: 700; color: var(--cup); }
+.rank-2 { --cup: #a8b2bd; }
+.rank-3 { --cup: #cd7f32; }
+.rank .icon-trophy { width: 1.05em; height: 1.05em; margin-right: 3px; vertical-align: -0.17em; fill: color-mix(in srgb, var(--cup) 45%, transparent); stroke: var(--cup); }
+.profile-ratings { margin: 4px 0 10px; }
+.profile-ratings:empty { display: none; }
 @media (max-width: 760px) {
   .home-grid { grid-template-columns: minmax(0, 1fr); }
 }
