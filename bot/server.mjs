@@ -979,11 +979,22 @@ const keyCache = new Map(); // sha256(API key) -> { user, at }
  * Username of the web-app account an API key ("ck_…") belongs to. Throws 401 for a key the web app rejects,
  * 503 auth_unavailable when the web app can't be asked (so a caller who sent a key never mistakes an outage for "no account").
  */
+const keyLookups = new Map(); // sha256(API key) -> lookup in flight: concurrent callers share one web-app request
+
 async function keyUser(key) {
   if (!/^ck_[A-Za-z0-9_-]{20,100}$/.test(key)) throw err(401, 'invalid_api_key', 'Invalid API key (expected "ck_…" from Settings → API keys in the web app)');
   const k = hash(key);
   const hit = keyCache.get(k);
   if (hit && Date.now() - hit.at < WHO_TTL_MS) return hit.user;
+  let p = keyLookups.get(k);
+  if (!p) {
+    p = lookupKey(key, k).finally(() => keyLookups.delete(k));
+    keyLookups.set(k, p);
+  }
+  return p;
+}
+
+async function lookupKey(key, k) {
   let r;
   try {
     r = await fetch(`${LIBRARY_API_URL.replace(/\/+$/, '')}/api/auth.php?a=me`, { headers: { 'X-Api-Key': key }, signal: AbortSignal.timeout(2000) });

@@ -240,6 +240,7 @@ function user_id(): ?int
     $st = db()->prepare('SELECT sess_v, banned_at FROM users WHERE id = ?');
     $st->execute([$uid]);
     $row = $st->fetch();
+    $st->closeCursor(); // end the read before touch_user() writes (WAL: a stale read can't become a write, "database is locked")
     if (!$row || $row['banned_at'] !== null || (int)$row['sess_v'] !== (int)($_SESSION['v'] ?? 0)) {
         $_SESSION = [];
         session_destroy();
@@ -358,7 +359,9 @@ function api_key_owner(): ?int
     if (!preg_match(API_KEY_RE, $key)) fail(401, 'Invalid API key');
     $st = db()->prepare('SELECT k.id, k.user_id, k.last_used FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ? AND u.banned_at IS NULL');
     $st->execute([hash('sha256', $key)]);
-    $row = $st->fetch() ?: fail(401, 'Invalid API key');
+    $row = $st->fetch();
+    $st->closeCursor(); // end the read before the writes below (WAL: a stale read can't become a write, "database is locked")
+    if (!$row) fail(401, 'Invalid API key');
     $now = time();
     if ($row['last_used'] === null || (int)$row['last_used'] < $now - 60) db()->prepare('UPDATE api_keys SET last_used = ? WHERE id = ?')->execute([$now, $row['id']]);
     touch_user((int)$row['user_id']);
