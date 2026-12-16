@@ -146,6 +146,7 @@ function sideHtml(s, side) {
   } else if (r) {
     const st = { pending: 'waiting', skipped: 'skipped', error: 'failed' }[r.status] || r.status;
     verdict = badge(`scan ${st}`, r.status === 'error' ? 'bad' : '', r.error || '');
+    if (r.error) foot = r.status === 'skipped' ? `Not scored: ${esc(r.error)}` : esc(r.error);
   } else if (s.status === 'ongoing') {
     if (!p.engine && !p.bot) foot = 'Stored engine scan once the game ends; “Scan now” scans it so far';
   } else if (!p.engine && !p.bot) {
