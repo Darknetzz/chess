@@ -257,6 +257,7 @@ label.inline select { width: auto; }
 .status.over { background: var(--accent); color: #fff; }
 .status.over.lost { background: #b33a3a; }
 .status.thinking { color: var(--muted); }
+.status.paused { background: #d9932b; color: #fff; }
 
 .group { display: flex; flex-direction: column; gap: 8px; }
 .group label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
@@ -559,6 +560,14 @@ button[hidden] { display: none; }
 /* ---- Analysis -------------------------------------------------------- */
 .board-row { display: flex; gap: 6px; align-items: stretch; }
 .board-row > #board { flex: 1; min-width: 0; }
+.board-row { position: relative; }
+/* Admin pause: dim the board and say so in the middle (clicks still reach the board for arrows/browsing). */
+.pause-overlay { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(0, 0, 0, 0.38); pointer-events: none; border-radius: 4px; }
+.pause-overlay[hidden] { display: none; }
+.pause-card { display: grid; justify-items: center; gap: 4px; padding: 14px 22px; border-radius: 10px; background: #d9932b; color: #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); text-align: center; }
+.pause-card i, .pause-card svg { width: 34px; height: 34px; }
+.pause-card strong { font-size: 22px; }
+.pause-card span { font-size: 14px; opacity: 0.92; }
 .arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
 .arrow line { stroke: var(--arrow); stroke-width: 0.17; stroke-linecap: round; }
 .arrow polygon { fill: var(--arrow); }
@@ -702,7 +711,8 @@ a.fp-name:hover, a.fp-name:focus-visible { color: var(--accent); text-decoration
 .clock.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .clock.low { color: #c0392b; border-color: #c0392b; }
 .clock.active.low { background: #c0392b; color: #fff; }
-.clock.paused { opacity: 0.55; }
+.clock.paused { background: repeating-linear-gradient(135deg, var(--panel) 0 8px, rgba(217, 147, 43, 0.22) 8px 16px); border-color: #d9932b; color: var(--muted); }
+.clock.paused.active { color: var(--text); }
 .clock.flagged { background: #c0392b; border-color: #c0392b; color: #fff; }
 
 /* Premoves and move confirmation */

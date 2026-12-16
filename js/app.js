@@ -686,7 +686,9 @@ function renderStatus() {
   if ($('#status').text() !== text) $('#status').text(text).attr('title', text); // unchanged text: don't re-announce (aria-live)
   const over = isOver() && !state.replay;
   const outcome = over ? playerOutcome() : null;
-  $('#status').toggleClass('over', over).toggleClass('lost', outcome?.kind === 'lost').toggleClass('thinking', thinking);
+  const paused = !!remote?.server?.paused && remote.server.status === 'ongoing';
+  $('#status').toggleClass('over', over).toggleClass('lost', outcome?.kind === 'lost').toggleClass('thinking', thinking).toggleClass('paused', paused);
+  $('#pause-overlay').prop('hidden', !paused);
   watchGameOver(over, outcome);
 }
 
@@ -1653,7 +1655,7 @@ function renderClocks() {
     const ms = perMove ? (active ? Math.max(0, s.deadline_at - gameNow(s)) : s.move_time_ms) : clockLeft(s, c);
     const flagged = s.status === 'timeout' && s.reason === `${c === 'w' ? 'white' : 'black'}_timeout`;
     $(`#clock-${pos}`).text(fmtClock(flagged ? 0 : ms)).toggleClass('active', active).toggleClass('low', (active || !perMove) && ms < lowAt && !flagged)
-      .toggleClass('flagged', flagged).toggleClass('paused', !!s.paused && active)
+      .toggleClass('flagged', flagged).toggleClass('paused', !!s.paused && s.status === 'ongoing')
       .attr('title', `${perMove ? `${COLOR_NAME[c]} · ${fmtClock(s.move_time_ms)} per move` : `${COLOR_NAME[c]}'s clock`}${s.paused ? ' · paused by an admin' : ''}`);
   }
 }
@@ -1997,7 +1999,8 @@ function remoteStatus() {
     const mine = remote.side && s.turn[0] === remote.side;
     const who = mine ? 'Your move' : remote.engineBusy ? 'Stockfish is thinking' : `${COLOR_NAME[s.turn[0]]} to move`;
     const left = fmtLeft(s.deadline_at - gameNow(s));
-    const time = s.paused ? ' · paused by an admin, time stands still' : s.joined_at == null ? ' · waiting for the opponent to join' : playedPly(s) < 2 ? ` · first move within ${left}` : !s.clock ? ` · ${left} left` : '';
+    if (s.paused) return `${role} · Game paused by an admin`;
+    const time = s.joined_at == null ? ' · waiting for the opponent to join' : playedPly(s) < 2 ? ` · first move within ${left}` : !s.clock ? ` · ${left} left` : '';
     t = `${who}${s.in_check ? ' — check!' : ''}${time}`;
   } else if (s.status === 'aborted') {
     t = `Game ${remoteEndText(s).replace(/^Aborted/, 'aborted')}`;
