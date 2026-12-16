@@ -3,17 +3,20 @@ declare(strict_types=1);
 require __DIR__ . '/_lib.php';
 
 // Admin page backend for web-app accounts: list, create, ban and delete users, passwords, admin rights, pictures, API keys,
-// site settings and the audit log. Admins only (ADMIN_USERS or users.is_admin; session cookie, never an API key).
+// site settings and the audit log. Admins only (ADMIN_USERS or users.is_admin): the session cookie, or an admin account's
+// API key (X-Api-Key; the bot service's MCP admin tools forward the caller's key). Keys can't delete accounts or touch prefs.
 // Online games and the bot service's settings are on the bot service (/api/games/admin/*).
 
-if (api_key_header() !== null) fail(403, 'Use the web-app session, not an API key');
-$uid = require_user();
+$viaKey = api_key_header() !== null;
+$uid = $viaKey ? api_key_owner() : require_user();
 $st = db()->prepare('SELECT username FROM users WHERE id = ?');
 $st->execute([$uid]);
-$admin = (string)$st->fetchColumn();
-if (!is_admin($admin)) fail(403, 'Not an admin');
+$adminName = (string)$st->fetchColumn();
+if (!is_admin($adminName)) fail(403, 'Not an admin');
+$admin = $viaKey ? "$adminName (API key)" : $adminName; // audit label
 
 $action = $_GET['a'] ?? '';
+if ($viaKey && in_array($action, ['prefs', 'delete'], true)) fail(403, 'Not with an API key: use the admin page');
 $pdo = db();
 
 /** Target account of a write: {id} in the body. Admins can't remove or lock out themselves here. */
@@ -66,7 +69,7 @@ if (method() === 'GET') {
                 u.is_admin, u.is_bot, u.banned_at, u.ban_reason,
                 (SELECT COUNT(*) FROM games g WHERE g.user_id = u.id) AS saved_games, (SELECT MAX(updated_at) FROM games g WHERE g.user_id = u.id) AS last_saved
                 FROM users u ORDER BY u.created_at DESC')->fetchAll();
-            respond(['admin' => $admin, 'users' => array_map(fn($r) => [
+            respond(['admin' => $adminName, 'users' => array_map(fn($r) => [
                 'id' => (int)$r['id'], 'username' => $r['username'],
                 'name' => is_string($r['display_name']) && trim($r['display_name']) !== '' ? trim($r['display_name']) : null, 'created_at' => (int)$r['created_at'],
                 'last_seen' => $r['last_seen'] === null ? null : (int)$r['last_seen'], 'api_keys' => (int)$r['api_keys'],
@@ -113,7 +116,7 @@ switch ($action) {
         $u = target($in, $uid);
         $pw = password_field($in);
         $pdo->prepare('UPDATE users SET pass_hash = ?, sess_v = sess_v + 1 WHERE id = ?')->execute([hash_password($pw), $u['id']]);
-        if ((int)$u['id'] === $uid) login_session($uid); // keep the admin's own session
+        if ((int)$u['id'] === $uid && !$viaKey) login_session($uid); // keep the admin's own session
         audit($admin, 'user.password', $u['username']);
         respond(['ok' => true]);
 

@@ -342,9 +342,19 @@ function api_key_header(): ?string
  */
 function api_key_user(): ?int
 {
+    if (api_key_header() === null) return null;
+    if (method() !== 'GET') fail(403, 'API keys are read-only');
+    return api_key_owner();
+}
+
+/**
+ * Account of the API key the request sent, for any method, or null when none was sent. A wrong key (or a banned account's) is a 401.
+ * Only admin.php uses it for writes, and only for admin accounts.
+ */
+function api_key_owner(): ?int
+{
     $key = api_key_header();
     if ($key === null) return null;
-    if (method() !== 'GET') fail(403, 'API keys are read-only');
     if (!preg_match(API_KEY_RE, $key)) fail(401, 'Invalid API key');
     $st = db()->prepare('SELECT k.id, k.user_id, k.last_used FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ? AND u.banned_at IS NULL');
     $st->execute([hash('sha256', $key)]);

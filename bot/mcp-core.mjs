@@ -9,7 +9,10 @@
 //   analysisLimits { depth, ms }. Without analyse the analyze_position tool is not offered.
 //   optional: liveBlocked(state) -> true when analyze_position must refuse that ongoing game (fair play).
 //   optional: isAdmin() -> Promise<bool> and anticheat { list(opts), game(id), player(user), review(id, side, review, note), scan(id), liveScan(id), settings(set) }:
-//   the fair-play tools (ADMIN_TOOLS), listed and callable only when isAdmin() is true.
+//   the fair-play tools (ADMIN_TOOLS), listed and callable only when isAdmin() is true; optional pause(id, paused) -> state adds pause_game to them.
+//   optional: isUserAdmin() -> Promise<bool> (an admin's key sent by the caller, never the default key) and
+//   users { list({ query, admin, banned, bot, limit }), get(ref), create({ username, password, admin }), update(ref, changes), keys(ref, action, { label, key_id }) }:
+//   the web-app user / API key tools (USER_ADMIN_TOOLS), listed and callable only when isUserAdmin() is true.
 // Each returns the API game state or throws { status, code, message, extra } (the API error shape).
 // Speaks both protocol eras: 2026-07-28 (server/discover + per-request _meta) and the older
 // initialize handshake (2025-11-25 and earlier).
@@ -341,8 +344,104 @@ export const ADMIN_TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: 'pause_game',
+    title: 'Pause or resume a game (admin)',
+    description: 'Admin only. Pause (technical pause) or resume an ongoing game: while paused no time runs and nobody can move or take back; resuming moves every running deadline on by the length of the pause. ' +
+      'Only when the user asks. Recorded in the admin log.',
+    inputSchema: { type: 'object', properties: { game_id: GAME_ID, paused: { type: 'boolean', description: 'true = pause, false = resume' } }, required: ['game_id', 'paused'], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
 ];
 const ADMIN_NAMES = new Set(ADMIN_TOOLS.map((t) => t.name));
+
+const USER_REF = str('Account id or username');
+const WRITE = { readOnlyHint: false, openWorldHint: false };
+/** Web-app user and API key admin: only with an admin account's API key sent by the caller as X-Api-Key (never the server's default key). */
+export const USER_ADMIN_TOOLS = [
+  {
+    name: 'admin_list_users',
+    title: 'List web-app accounts (admin)',
+    description: 'Admin only. Web-app accounts, newest first: id, username, display name, admin (env = through ADMIN_USERS, granted = on the admin page), bot, banned, API key count, saved games, last seen.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: str('Only accounts whose username or display name contains this (case ignored)'),
+        admin: { type: 'boolean', description: 'Only admins (true) or only non-admins (false)' },
+        banned: { type: 'boolean', description: 'Only banned (true) or only not banned (false) accounts' },
+        bot: { type: 'boolean', description: 'Only bot accounts (true) or only people (false)' },
+        limit: int('Most accounts to return (default 50)', 1, 500),
+      },
+      additionalProperties: false,
+    },
+    annotations: RO,
+  },
+  {
+    name: 'admin_get_user',
+    title: 'Show a web-app account (admin)',
+    description: 'Admin only. One account: id, username, display name, admin, bot, ban, and its API keys (id, label, prefix, created, last used; never the key itself).',
+    inputSchema: { type: 'object', properties: { user: USER_REF }, required: ['user'], additionalProperties: false },
+    annotations: RO,
+  },
+  {
+    name: 'admin_create_user',
+    title: 'Create a web-app account (admin)',
+    description: 'Admin only. New account (works while registration is closed). Only when the user asks; use the password they chose, or tell them the one you set.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        username: str('3-24 letters, digits, _ or -', { pattern: '^[A-Za-z0-9_-]{3,24}$' }),
+        password: str('At least 8 characters', { minLength: 8, maxLength: 1024 }),
+        admin: { type: 'boolean', description: 'Make it an admin (default false)' },
+      },
+      required: ['username', 'password'],
+      additionalProperties: false,
+    },
+    annotations: { ...WRITE, destructiveHint: false, idempotentHint: false },
+  },
+  {
+    name: 'admin_update_user',
+    title: 'Change a web-app account (admin)',
+    description: 'Admin only. Change one or more things of an account, applied in this order: name, bot, admin, password, banned, logout (stops at the first error and says what was applied). ' +
+      'A new password or a ban logs the account out everywhere; a ban also stops its API keys. Admins can\'t be banned (revoke admin first), ADMIN_USERS admins can\'t lose admin here, ' +
+      'and you can\'t ban, log out or un-admin your own account. Only on the user\'s explicit request. Accounts are deleted on the admin page only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        user: USER_REF,
+        name: str('Display name; "" = show the username', { maxLength: 40 }),
+        bot: { type: 'boolean', description: 'Bot account (rated on the Bots ladder from its next game)' },
+        admin: { type: 'boolean', description: 'Grant (true) or take away (false) admin rights' },
+        password: str('New password, at least 8 characters', { minLength: 8, maxLength: 1024 }),
+        banned: { type: 'boolean', description: 'Ban (true) or unban (false)' },
+        ban_reason: str('Reason for a ban (optional, up to 200 chars)', { maxLength: 200 }),
+        logout: { type: 'boolean', description: 'true = end every session of the account' },
+      },
+      required: ['user'],
+      additionalProperties: false,
+    },
+    annotations: { ...WRITE, destructiveHint: true, idempotentHint: false },
+  },
+  {
+    name: 'admin_api_keys',
+    title: 'Manage an account\'s API keys (admin)',
+    description: 'Admin only. create (optional label) a new API key for an account, rotate (key_id: new secret, same label) or revoke (key_id) one; key ids from admin_get_user. ' +
+      'A new or rotated key is shown once: hand it to the user and never use, store or repeat it yourself. A rotated or revoked key stops working at once. Only when the user asks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        user: USER_REF,
+        action: str('create, rotate or revoke', { enum: ['create', 'rotate', 'revoke'] }),
+        label: str('Label of a new key (optional)', { maxLength: 40 }),
+        key_id: int('Key to rotate or revoke', 1),
+      },
+      required: ['user', 'action'],
+      additionalProperties: false,
+    },
+    annotations: { ...WRITE, destructiveHint: true, idempotentHint: false },
+  },
+];
+const USER_ADMIN_NAMES = new Set(USER_ADMIN_TOOLS.map((t) => t.name));
 
 const pct = (x) => (x == null ? '-' : `${Math.round(x * 100)}%`);
 /** One fair-play report as a line (plus per-move detail when present). */
@@ -515,7 +614,10 @@ export function describe(s, link) {
 async function callTool(backend, name, a = {}, link) {
   if (typeof a !== 'object' || a === null || Array.isArray(a)) fail('arguments must be an object');
   if (ADMIN_NAMES.has(name) && !(backend.anticheat && (await backend.isAdmin()))) {
-    throw { status: 403, code: 'not_admin', message: 'Fair-play tools need a web-app admin account: send an admin\'s API key as X-Api-Key (or set the server\'s default key to one)' };
+    throw { status: 403, code: 'not_admin', message: 'Admin tools need a web-app admin account: send an admin\'s API key as X-Api-Key (or set the server\'s default key to one)' };
+  }
+  if (USER_ADMIN_NAMES.has(name) && !(backend.users && (await backend.isUserAdmin()))) {
+    throw { status: 403, code: 'not_admin', message: 'User admin tools need an admin\'s API key in your own X-Api-Key header (the server\'s default key does not count)' };
   }
   // game_id may be left out when a token is given: the token names its game.
   const gameId = async (token) => optStr(a.game_id, 'game_id') || (token ? backend.lookup(token) : fail('"game_id" or "token" is required'));
@@ -905,9 +1007,63 @@ ${describe(s, link)}`,
       const val = (d) => (d.kind === 'bool' ? (d.value ? 'on' : 'off') : d.value);
       return { s: { settings: list }, text: list.map((d) => `${d.key} = ${val(d)}${d.overridden ? ' (set on the admin page)' : ''}${d.kind === 'int' ? ` [${d.min}-${d.max}]` : ''}: ${d.label}`).join('\n') };
     }
+    case 'pause_game': {
+      if (!backend.pause) throw new RpcError(E.params, `Unknown tool: ${name}`);
+      if (typeof a.paused !== 'boolean') fail('"paused" must be true or false');
+      const s = await backend.pause(reqStr(a.game_id, 'game_id'), a.paused);
+      return { s, text: `${a.paused ? 'Paused' : 'Resumed'}.\n${describe(s, link)}` };
+    }
+    case 'admin_list_users': {
+      const bool = (k) => (a[k] === undefined || typeof a[k] === 'boolean' ? a[k] : fail(`"${k}" must be true or false`));
+      const d = await backend.users.list({ query: optStr(a.query, 'query') ?? '', admin: bool('admin'), banned: bool('banned'), bot: bool('bot'), limit: optInt(a.limit, 'limit') ?? 50 });
+      const more = d.matched > d.users.length ? ` (showing ${d.users.length}; raise limit or narrow with query)` : '';
+      return { s: d, text: `${d.matched} of ${d.total} account(s) match${more}.\n${d.users.map(userLine).join('\n') || 'None.'}` };
+    }
+    case 'admin_get_user': {
+      const u = await backend.users.get(userRef(a.user));
+      return { s: u, text: userText(u) };
+    }
+    case 'admin_create_user': {
+      if (a.admin !== undefined && typeof a.admin !== 'boolean') fail('"admin" must be true or false');
+      const u = await backend.users.create({ username: reqStr(a.username, 'username'), password: reqStr(a.password, 'password'), admin: a.admin === true });
+      return { s: u, text: `Created.\n${userText(u)}` };
+    }
+    case 'admin_update_user': {
+      const changes = {};
+      for (const k of ['name', 'password', 'ban_reason']) if (optStr(a[k], k) !== undefined) changes[k] = a[k];
+      for (const k of ['bot', 'admin', 'banned', 'logout']) {
+        if (a[k] === undefined) continue;
+        if (typeof a[k] !== 'boolean') fail(`"${k}" must be true or false`);
+        changes[k] = a[k];
+      }
+      if (changes.ban_reason !== undefined && changes.banned !== true) fail('"ban_reason" goes with "banned": true');
+      const d = await backend.users.update(userRef(a.user), changes);
+      return { s: d, text: `Changed: ${d.applied.join(', ')}.\n${userText(d.user)}` };
+    }
+    case 'admin_api_keys': {
+      const act = choice('action', ['create', 'rotate', 'revoke']);
+      const keyId = optInt(a.key_id, 'key_id');
+      if (act !== 'create' && keyId === undefined) fail(`"key_id" is required to ${act} a key (see admin_get_user)`);
+      const d = await backend.users.keys(userRef(a.user), act, { label: optStr(a.label, 'label'), key_id: keyId });
+      const secret = d.key ? `New key (shown once, give it to the user; do not reuse or store it): ${d.key}\n` : '';
+      return { s: d, text: `${act === 'create' ? 'Created' : act === 'rotate' ? 'Rotated' : 'Revoked'} for @${d.username}.\n${secret}Keys now:\n${keysText(d.keys)}` };
+    }
     default:
       throw new RpcError(E.params, `Unknown tool: ${name}`);
   }
+}
+
+const userRef = (v) => (Number.isInteger(v) && v > 0 ? String(v) : reqStr(v, 'user'));
+const day = (sec) => (sec ? new Date(sec * 1000).toISOString().slice(0, 10) : 'never');
+const userFlags = (u) => [u.admin && `admin (${u.admin})`, u.bot && 'bot', u.banned_at && `BANNED ${day(u.banned_at)}${u.ban_reason ? `: ${u.ban_reason}` : ''}`].filter(Boolean).join(', ');
+function userLine(u) {
+  const flags = userFlags(u);
+  return `#${u.id} @${u.username}${u.name ? ` "${u.name}"` : ''}${flags ? ` [${flags}]` : ''}: ${u.api_keys} key(s), ${u.saved_games} saved game(s), joined ${day(u.created_at)}, last seen ${day(u.last_seen)}`;
+}
+const keysText = (keys) => keys.map((k) => `  key #${k.id} "${k.label}" ${k.prefix ? `${k.prefix}…` : ''} created ${day(k.created_at)}, last used ${day(k.last_used)}`).join('\n') || '  none';
+function userText(u) {
+  const flags = userFlags(u);
+  return `#${u.id} @${u.username}${u.name ? ` "${u.name}"` : ''}${flags ? ` [${flags}]` : ''}\nAPI keys:\n${keysText(u.keys || [])}`;
 }
 
 /**
@@ -938,8 +1094,9 @@ export function mcpServer(backend, { name = 'chess-bot-api', version = '1.0.0', 
       case 'tools/list': {
         // With fair-play tools the list depends on who asks (X-Api-Key), so it carries no shared-cache hint.
         if (!backend.anticheat) return { resultType: 'complete', tools: TOOLS, ...CACHE, _meta: meta };
-        const admin = await backend.isAdmin().catch(() => false);
-        return { resultType: 'complete', tools: admin ? [...TOOLS, ...ADMIN_TOOLS] : TOOLS, _meta: meta };
+        const [admin, userAdmin] = await Promise.all([backend.isAdmin().catch(() => false), backend.users ? backend.isUserAdmin().catch(() => false) : false]);
+        const admins = admin ? ADMIN_TOOLS.filter((t) => t.name !== 'pause_game' || backend.pause) : [];
+        return { resultType: 'complete', tools: [...TOOLS, ...admins, ...(userAdmin ? USER_ADMIN_TOOLS : [])], _meta: meta };
       }
       case 'tools/call': {
         if (typeof params.name !== 'string') throw new RpcError(E.params, '"name" is required');

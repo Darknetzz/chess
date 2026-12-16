@@ -1002,6 +1002,36 @@ async function keyUser(key) {
 
 const authUnavailable = () => err(503, 'auth_unavailable', 'Could not check the API key: the web app did not answer. Try again shortly');
 
+const WEB_ERR = { 400: 'invalid', 401: 'invalid_api_key', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 413: 'too_large' };
+
+/**
+ * Web app's admin API (api/admin.php?a=<action>&<query>) with an admin's API key: GET without body, else POST of the JSON body.
+ * The web app checks the key and admin rights itself and writes its audit log. Its errors come back as ApiErrors.
+ */
+async function webAdminCall(key, action, body, query = {}) {
+  const url = `${LIBRARY_API_URL.replace(/\/+$/, '')}/api/admin.php?${new URLSearchParams({ a: action, ...query })}`;
+  let r;
+  try {
+    r = await fetch(url, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { 'X-Api-Key': key, 'X-Requested-With': 'chess', ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {
+    throw err(503, 'web_app_unavailable', 'The web app did not answer. Try again shortly');
+  }
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw err(r.status >= 500 ? 502 : r.status, WEB_ERR[r.status] || 'web_app_error', `Web app: ${data?.error || `HTTP ${r.status}`}`);
+  if (data === null) throw err(502, 'web_app_error', 'Web app: invalid answer');
+  // Rights, bans, sessions and keys may have changed: look accounts up again from now on.
+  if (body !== undefined) {
+    keyCache.clear();
+    whoCache.clear();
+  }
+  return data;
+}
+
 /**
  * Account to tie to a side when the key lookup may fail: in a casual game an outage just leaves the side unbound;
  * a ranked game needs the account (gate() would refuse the side anyway), so the 503 stands.
@@ -2252,6 +2282,7 @@ function mcpBackend(req, signal) {
     account ??= key ? keyUser(key) : Promise.resolve(null);
     return account;
   };
+  const sentKey = req.headers['x-api-key'] ? String(req.headers['x-api-key']).trim() : null;
   // The agent's own account when it sent a bot account's key (X-Api-Key, never the server default): it plays as that bot.
   // A person's key (for recover_token or the library) ties no side here, and is no error either.
   let botAccount;
@@ -2345,6 +2376,58 @@ function mcpBackend(req, signal) {
     liveBlocked: (s) => cfg.anticheat_enabled && cfg.anticheat_block_live_analysis && !s.analysis
       && Object.values(s.players).some((p) => !p.engine && !p.browser_engine && !p.bot),
     isAdmin: async () => isAdmin(await me().catch(() => null)),
+    // User admin needs an admin's key in the caller's own X-Api-Key header (never the server default key).
+    isUserAdmin: async () => !!sentKey && isAdmin(await keyUser(sentKey).catch(() => null)),
+    pause: async (id, paused) => {
+      const admin = await mcpAdmin();
+      const g = needGame(id);
+      adminPause(g, paused, admin);
+      audit(admin, paused ? 'game.pause' : 'game.resume', id, `${g.row.white_user || g.row.white_name || '?'} vs ${g.row.black_user || g.row.black_name || '?'}`);
+      return state(g);
+    },
+    users: {
+      list: async ({ query = '', admin, banned, bot, limit = 50 } = {}) => {
+        const { users } = await web('users');
+        const q = String(query).toLowerCase();
+        const hits = users.filter((u) => (!q || u.username.toLowerCase().includes(q) || (u.name || '').toLowerCase().includes(q))
+          && (admin === undefined || !!u.admin === admin) && (banned === undefined || (u.banned_at != null) === banned) && (bot === undefined || u.bot === bot));
+        return { total: users.length, matched: hits.length, users: hits.slice(0, limit) };
+      },
+      get: async (ref) => web('user', undefined, ref),
+      create: async ({ username, password, admin = false }) => {
+        const { id } = await web('create', { username, password, admin });
+        return web('user', undefined, id);
+      },
+      // Changes in a fixed order, one web-app call each; stops at the first error and says which were applied.
+      update: async (ref, changes) => {
+        const u = await web('user', undefined, ref);
+        const steps = [
+          ['name', 'name', () => ({ name: changes.name })],
+          ['bot', 'bot', () => ({ bot: changes.bot })],
+          ['admin', 'admin', () => ({ admin: changes.admin })],
+          ['password', 'password', () => ({ password: changes.password })],
+          ['banned', 'ban', () => ({ banned: changes.banned, ...(changes.ban_reason != null && { reason: changes.ban_reason }) })],
+          ['logout', 'logout', () => ({})],
+        ].filter(([k]) => (k === 'logout' ? changes.logout === true : changes[k] !== undefined));
+        if (!steps.length) throw err(400, 'nothing_to_change', 'Nothing to change: give at least one of name, bot, admin, password, banned, logout');
+        const applied = [];
+        for (const [k, action, body] of steps) {
+          try {
+            await web(action, { id: u.id, ...body() });
+          } catch (e) {
+            e.message = `${e.message} (while changing "${k}"; ${applied.length ? `already applied: ${applied.join(', ')}` : 'nothing was changed'})`;
+            throw e;
+          }
+          applied.push(k);
+        }
+        return { applied, user: await web('user', undefined, u.id) };
+      },
+      keys: async (ref, action, { label, key_id: keyId } = {}) => {
+        const u = await web('user', undefined, ref);
+        const body = action === 'create' ? { id: u.id, ...(label != null && { label }) } : { id: u.id, key_id: keyId };
+        return { username: u.username, ...(await web(`key_${action}`, body)) };
+      },
+    },
     anticheat: {
       list: async (opts) => (await mcpAdmin(), acList(opts)),
       game: async (id) => (await mcpAdmin(), acGame(id, await me())),
@@ -2364,10 +2447,27 @@ function mcpBackend(req, signal) {
       },
     },
   };
+  /**
+   * Web app admin call with the caller's own key; ref (id or username) adds "?id=" / "?u=" to a GET.
+   * The web app re-checks the key and admin rights on every call.
+   */
+  async function web(action, body, ref) {
+    if (!sentKey || !isAdmin(await keyUser(sentKey).catch(() => null))) {
+      throw err(403, 'not_admin', 'User admin tools need an admin\'s API key in your own X-Api-Key header (the server\'s default key does not count)');
+    }
+    let query;
+    if (ref !== undefined) {
+      const s = String(ref).trim();
+      if (/^\d+$/.test(s)) query = { id: s };
+      else if (USER_RE.test(s)) query = { u: s };
+      else throw err(400, 'invalid_user', '"user" must be an account id or a username');
+    }
+    return webAdminCall(sentKey, action, body, query);
+  }
   /** The caller's account when it is an admin (label for the audit log), else 403. */
   async function mcpAdmin() {
     const user = await me().catch(() => null);
-    if (!isAdmin(user)) throw err(403, 'not_admin', 'Fair-play tools need a web-app admin account');
+    if (!isAdmin(user)) throw err(403, 'not_admin', 'Admin tools need a web-app admin account');
     return `${user} (MCP)`;
   }
 }
