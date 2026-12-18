@@ -1,4 +1,4 @@
-FROM php:8.6.0-fpm
+FROM php:8.6.1-fpm
 
 # nginx serves the files and passes api/*.php to php-fpm (docker/start.sh runs both).
 RUN apt-get update \
