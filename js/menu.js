@@ -39,7 +39,9 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
   let timer = null;
   let seq = 0; // drops answers of an older refresh
 
-  $('#menu-brackets').html(bracketsHtml());
+  $('#rating-brackets').html(bracketsHtml());
+  $('#rating-help').on('click', () => $('#rating-modal')[0].showModal());
+  $('#rating-close').on('click', () => $('#rating-modal')[0].close());
 
   const isOpen = () => !$menu.prop('hidden');
 

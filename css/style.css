@@ -910,8 +910,14 @@ body.menu-open, body.player-open { overflow: hidden; }
 .rating-badge.rb-6 { --rb: #ffd700; --rb-fg: #1a1400; }
 .rating-badge.rb-sm { min-width: 0; padding: 0 6px 0 8px; font-size: 11px; line-height: 1.45; box-shadow: inset 3px 0 0 rgb(0 0 0 / 0.35); clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
 .rating-badge.rb-lg { margin: 3px 0; padding: 1px 14px 1px 16px; font-size: 20px; box-shadow: inset 5px 0 0 rgb(0 0 0 / 0.35); clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%); }
-.bracket-legend, .bracket-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; }
-.bracket-list { gap: 4px; }
+.bracket-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.help-btn { margin-left: auto; padding: 4px; border-color: transparent; background: none; color: var(--muted); }
+.help-btn:hover:not(:disabled) { background: var(--btn-hover); color: var(--text); }
+.help-btn .icon { margin: 0; color: inherit; }
+dialog.rating-dialog { width: min(460px, 92vw); }
+.rating-dialog h3 { margin: 12px 0 6px; font-size: 14px; }
+.rating-dialog ul { margin: 0 0 14px; padding-left: 18px; font-size: 13px; }
+.rating-dialog li + li { margin-top: 4px; }
 .rank { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rank-1, .rank-2, .rank-3 { --cup: #e6b800; font-weight: 700; color: var(--cup); }
 .rank-2 { --cup: #a8b2bd; }

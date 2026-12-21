@@ -207,7 +207,7 @@
         </div>
         <div class="home-col">
           <div class="home-card">
-            <h2><i data-icon="trophy"></i>Leaderboard</h2>
+            <h2><i data-icon="trophy"></i>Leaderboard<button type="button" id="rating-help" class="help-btn" title="How ratings work" aria-label="How ratings work"><i data-icon="circle-question-mark"></i></button></h2>
             <div class="ng-tabs" id="menu-tabs" role="tablist">
               <button type="button" role="tab" data-ladder="overall" aria-selected="true"><i data-icon="chart-column"></i>Overall</button>
               <button type="button" role="tab" data-ladder="players" aria-selected="false"><i data-icon="users"></i>vs players</button>
@@ -215,8 +215,6 @@
               <button type="button" role="tab" data-ladder="bots" aria-selected="false"><i data-icon="bot"></i>Bots</button>
             </div>
             <div id="menu-board" class="menu-board"></div>
-            <div class="bracket-legend"><span class="muted">Rating colors</span><span id="menu-brackets" class="bracket-list"></span></div>
-            <p class="muted profile-note">Elo ratings (start 1200, K 32) from ranked online games between accounts, or an account against Stockfish. Ranked games need everyone logged in. Casual games, games with Stockfish help or from a custom position, aborted games and games against yourself are not rated. Stockfish counts as 1000 at level 0 up to 3000 at level 20. Games with a bot account are rated only on the Bots ladder.</p>
           </div>
           <div class="home-card">
             <h2><i data-icon="history"></i>Latest results</h2>
@@ -372,6 +370,23 @@
     <div class="buttons">
       <button type="button" id="offer-accept"><i data-icon="check"></i><span class="lbl">Accept</span></button>
       <button type="button" id="offer-decline"><i data-icon="x"></i><span class="lbl">Decline</span></button>
+    </div>
+  </dialog>
+
+  <dialog id="rating-modal" class="rating-dialog">
+    <h2><i data-icon="trophy"></i>How ratings work</h2>
+    <h3>Rating colours</h3>
+    <div id="rating-brackets" class="bracket-list"></div>
+    <h3>What counts</h3>
+    <ul>
+      <li>Elo ratings: everyone starts at 1200, K-factor 32.</li>
+      <li>Ranked online games count, between accounts or an account against Stockfish. Everyone must be logged in.</li>
+      <li>Stockfish counts as 1000 at level 0, up to 3000 at level 20.</li>
+      <li>Games with a bot account are rated only on the Bots ladder.</li>
+      <li>Not rated: casual games, games with Stockfish help or from a custom position, aborted games and games against yourself.</li>
+    </ul>
+    <div class="buttons one">
+      <button type="button" id="rating-close"><i data-icon="x"></i><span class="lbl">Close</span></button>
     </div>
   </dialog>
 
