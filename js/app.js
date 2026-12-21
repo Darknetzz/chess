@@ -683,7 +683,7 @@ function statusText() {
 
 function renderStatus() {
   const text = statusText();
-  if ($('#status').text() !== text) $('#status').text(text).attr('title', text); // unchanged text: don't re-announce (aria-live)
+  if ($('#status').text() !== text) $('#status').text(text); // unchanged text: don't re-announce (aria-live)
   const over = isOver() && !state.replay;
   const outcome = over ? playerOutcome() : null;
   const paused = !!remote?.server?.paused && remote.server.status === 'ongoing';
@@ -1877,7 +1877,7 @@ async function remoteAction(call, what) {
     remote.error = null;
     applyServer(s);
   } catch (err) {
-    remote.error = `${what} failed: ${err.message}`;
+    alertDialog(`${what} failed: ${err.message}`);
     await remoteResync();
   }
 }
@@ -2145,7 +2145,7 @@ async function remoteMove(move, animate, skipConfirm = false) {
     applyServer(s);
   } catch (err) {
     remote.busy = false;
-    remote.error = `Move rejected: ${err.message}`;
+    alertDialog(`Move rejected: ${err.message}`);
     await remoteResync();
   }
 }
@@ -2155,7 +2155,7 @@ async function remoteResign() {
   try {
     applyServer(await botApi.resign(remote.id, remote.token));
   } catch (err) {
-    remote.error = `Resign failed: ${err.message}`;
+    alertDialog(`Resign failed: ${err.message}`);
     await remoteResync();
   }
 }
