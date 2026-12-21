@@ -4,7 +4,7 @@
 import { api } from './api.js';
 import { botApi, netStore, gameLink } from './botgame.js';
 import { avatarHtml, playerHtml, kindOfName, seats, localUser } from './avatar.js';
-import { esc, endText, ratedText, ratingHtml, rankHtml, ratingCardsHtml } from './util.js';
+import { esc, endText, ratedText, ratingHtml, rankHtml, ratingCardsHtml, bracketsHtml } from './util.js';
 import { setButton } from './icons.js';
 import { gameTable } from './gametable.js';
 
@@ -38,6 +38,8 @@ export function initMenu({ canContinue, unfinished, onResume, onNewGame, onLibra
   let ladder = 'overall';
   let timer = null;
   let seq = 0; // drops answers of an older refresh
+
+  $('#menu-brackets').html(bracketsHtml());
 
   const isOpen = () => !$menu.prop('hidden');
 

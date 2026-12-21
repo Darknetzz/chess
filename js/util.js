@@ -45,17 +45,25 @@ export function endText(status, reason) {
   }
 }
 
-/** CS2-style rating brackets: [lowest rating, label]. Index = bracket class rb-N. */
+/** CS2-style rating brackets: the lowest rating of each. Index = bracket class rb-N. */
 const RATING_BRACKETS = [0, 1000, 1200, 1400, 1600, 1800, 2000];
+
+/** The ratings bracket i covers: "Under 1000", "1000–1199", "2000+". */
+function bracketRange(i) {
+  const lo = RATING_BRACKETS[i];
+  const hi = RATING_BRACKETS[i + 1];
+  return hi === undefined ? `${lo}+` : i === 0 ? `Under ${hi}` : `${lo}–${hi - 1}`;
+}
+
+/** All rating brackets as badges in their colours, lowest first. */
+export const bracketsHtml = () => RATING_BRACKETS.map((_, i) => `<span class="rating-badge rb-${i} rb-sm">${bracketRange(i)}</span>`).join('');
 
 /** A rating as a slanted badge coloured by its bracket. size: '' | 'sm' | 'lg'. */
 export function ratingHtml(r, size = '') {
   const n = Number(r);
   let i = 0;
   while (i + 1 < RATING_BRACKETS.length && n >= RATING_BRACKETS[i + 1]) i++;
-  const hi = RATING_BRACKETS[i + 1];
-  const range = hi === undefined ? `${RATING_BRACKETS[i]}+` : i === 0 ? `Under ${hi}` : `${RATING_BRACKETS[i]}–${hi - 1}`;
-  return `<span class="rating-badge rb-${i}${size ? ` rb-${size}` : ''}" title="${range}">${esc(r)}</span>`;
+  return `<span class="rating-badge rb-${i}${size ? ` rb-${size}` : ''}" title="${bracketRange(i)}">${esc(r)}</span>`;
 }
 
 const PLACES = ['1st', '2nd', '3rd'];
